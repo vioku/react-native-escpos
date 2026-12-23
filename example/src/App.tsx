@@ -12,9 +12,12 @@ import {
 import {
   Escpos,
   EscposError,
+  type BleDevice,
   type PrinterDevice,
 } from '@vioku/react-native-escpos';
 import {
+  useBlePrinter,
+  useBleScan,
   useBluetoothScan,
   useBluetoothState,
   usePrinter,
@@ -43,10 +46,16 @@ function formatError(err: unknown): string {
 }
 
 export default function App() {
+  const [mode, setMode] = useState<'spp' | 'ble'>('spp');
   const bt = useBluetoothState();
-  const scan = useBluetoothScan();
-  const printer = usePrinter();
+  const sppScan = useBluetoothScan();
+  const sppPrinter = usePrinter();
+  const bleScan = useBleScan();
+  const blePrinter = useBlePrinter();
   const [statusMessage, setStatusMessage] = useState<string>('');
+
+  const activePrinter = mode === 'ble' ? blePrinter : sppPrinter;
+  const isScanning = mode === 'ble' ? bleScan.scanning : sppScan.scanning;
 
   const handleInitBluetooth = useCallback(async () => {
     try {
@@ -61,24 +70,35 @@ export default function App() {
           return;
         }
       }
-      await scan.refreshPaired();
-      await scan.startScan();
+      if (mode === 'ble') {
+        await bleScan.startScan({ timeoutMs: 10_000 });
+      } else {
+        await sppScan.refreshPaired();
+        await sppScan.startScan();
+      }
     } catch (err) {
       Alert.alert('Bluetooth Error', formatError(err));
     }
-  }, [bt, scan]);
+  }, [bt, mode, bleScan, sppScan]);
 
   const handleConnect = useCallback(
-    async (device: PrinterDevice) => {
+    async (device: PrinterDevice | BleDevice) => {
       try {
-        await scan.stopScan();
-        await printer.connect(device.address, { timeoutMs: 8000 });
-        setStatusMessage(`Connected to ${device.name || device.address}`);
+        if (mode === 'ble') {
+          await bleScan.stopScan();
+          await blePrinter.connect(device.address, { timeoutMs: 10_000 });
+        } else {
+          await sppScan.stopScan();
+          await sppPrinter.connect(device.address, { timeoutMs: 8000 });
+        }
+        setStatusMessage(
+          `Connected (${mode.toUpperCase()}) to ${device.name || device.address}`
+        );
       } catch (err) {
         Alert.alert('Connect Failed', formatError(err));
       }
     },
-    [printer, scan]
+    [mode, bleScan, blePrinter, sppScan, sppPrinter]
   );
 
   const handlePrintDemo = useCallback(async () => {
@@ -108,15 +128,17 @@ export default function App() {
         })
         .cut({ mode: 'partial', feedLines: 3 });
 
-      const written = await printer.print(receipt, {
-        chunkSize: 512,
-        delayMs: 10,
-      });
-      setStatusMessage(`Printed demo receipt (${written} bytes)`);
+      const written = await activePrinter.print(
+        receipt,
+        mode === 'ble' ? { delayMs: 5 } : { chunkSize: 512, delayMs: 10 }
+      );
+      setStatusMessage(
+        `Printed demo receipt via ${mode.toUpperCase()} (${written} bytes)`
+      );
     } catch (err) {
       Alert.alert('Print Failed', formatError(err));
     }
-  }, [printer]);
+  }, [activePrinter, mode]);
 
   const handlePrintMultilingual = useCallback(async () => {
     try {
@@ -175,15 +197,17 @@ export default function App() {
         .hr('=')
         .cut({ mode: 'partial', feedLines: 3 });
 
-      const written = await printer.print(receipt, {
-        chunkSize: 512,
-        delayMs: 15,
-      });
-      setStatusMessage(`Printed multilingual test (${written} bytes)`);
+      const written = await activePrinter.print(
+        receipt,
+        mode === 'ble' ? { delayMs: 5 } : { chunkSize: 512, delayMs: 15 }
+      );
+      setStatusMessage(
+        `Printed multilingual test via ${mode.toUpperCase()} (${written} bytes)`
+      );
     } catch (err) {
       Alert.alert('Print Failed', formatError(err));
     }
-  }, [printer]);
+  }, [activePrinter, mode]);
 
   return (
     <View style={styles.screen}>
@@ -211,22 +235,50 @@ export default function App() {
             <View
               style={[
                 styles.badge,
-                printer.connected ? styles.badgeOk : styles.badgeNeutral,
+                activePrinter.connected ? styles.badgeOk : styles.badgeNeutral,
               ]}
             >
               <Text
                 style={[
                   styles.badgeText,
-                  printer.connected
+                  activePrinter.connected
                     ? styles.badgeTextOk
                     : styles.badgeTextNeutral,
                 ]}
               >
-                {printer.connected
-                  ? `Connected: ${printer.device?.name || printer.device?.address}`
+                {activePrinter.connected
+                  ? `Connected (${mode.toUpperCase()}): ${activePrinter.device?.name || activePrinter.device?.address}`
                   : 'Disconnected'}
               </Text>
             </View>
+          </View>
+          <View style={styles.modeRow}>
+            <Pressable
+              style={[styles.modeButton, mode === 'spp' && styles.modeActive]}
+              onPress={() => setMode('spp')}
+            >
+              <Text
+                style={[
+                  styles.modeText,
+                  mode === 'spp' && styles.modeTextActive,
+                ]}
+              >
+                Classic (SPP)
+              </Text>
+            </Pressable>
+            <Pressable
+              style={[styles.modeButton, mode === 'ble' && styles.modeActive]}
+              onPress={() => setMode('ble')}
+            >
+              <Text
+                style={[
+                  styles.modeText,
+                  mode === 'ble' && styles.modeTextActive,
+                ]}
+              >
+                BLE (GATT)
+              </Text>
+            </Pressable>
           </View>
           {statusMessage ? (
             <Text style={styles.status}>{statusMessage}</Text>
@@ -236,34 +288,42 @@ export default function App() {
         <View style={styles.actions}>
           <Pressable style={styles.button} onPress={handleInitBluetooth}>
             <Text style={styles.buttonText}>
-              {scan.scanning ? 'Scanning...' : 'Scan Printers'}
+              {isScanning
+                ? 'Scanning...'
+                : mode === 'ble'
+                  ? 'Scan BLE Printers'
+                  : 'Scan SPP Printers'}
             </Text>
           </Pressable>
 
-          {printer.connected ? (
+          {activePrinter.connected ? (
             <>
               <Pressable
                 style={[styles.button, styles.primaryButton]}
                 onPress={handlePrintDemo}
-                disabled={printer.printing}
+                disabled={activePrinter.printing}
               >
                 <Text style={styles.buttonText}>
-                  {printer.printing ? 'Printing...' : 'Print Demo Receipt'}
+                  {activePrinter.printing
+                    ? 'Printing...'
+                    : 'Print Demo Receipt'}
                 </Text>
               </Pressable>
               <Pressable
                 style={[styles.button, styles.accentButton]}
                 onPress={handlePrintMultilingual}
-                disabled={printer.printing}
+                disabled={activePrinter.printing}
               >
                 <Text style={styles.buttonText}>
-                  {printer.printing ? 'Printing...' : 'Print Multilingual Test'}
+                  {activePrinter.printing
+                    ? 'Printing...'
+                    : 'Print Multilingual Test'}
                 </Text>
               </Pressable>
               <Pressable
                 style={[styles.button, styles.dangerButton]}
                 onPress={() => {
-                  printer.disconnect().catch(() => {});
+                  activePrinter.disconnect().catch(() => {});
                 }}
               >
                 <Text style={styles.buttonText}>Disconnect</Text>
@@ -272,51 +332,80 @@ export default function App() {
           ) : null}
         </View>
 
-        {scan.scanning || printer.connecting ? (
+        {isScanning || activePrinter.connecting ? (
           <ActivityIndicator color="#0066CC" />
         ) : null}
 
-        <Text style={styles.sectionTitle}>Paired Devices</Text>
-        {scan.pairedDevices.length === 0 ? (
-          <Text style={styles.emptyText}>
-            Tap &ldquo;Scan Printers&rdquo; to load paired devices.
-          </Text>
-        ) : null}
-        {scan.pairedDevices.map((dev) => (
-          <Pressable
-            key={`paired-${dev.address}`}
-            style={styles.deviceCard}
-            onPress={() => {
-              handleConnect(dev).catch(() => {});
-            }}
-          >
-            <Text style={styles.deviceName}>
-              {dev.name || 'Unnamed Printer'}
-            </Text>
-            <Text style={styles.deviceAddr}>{dev.address}</Text>
-          </Pressable>
-        ))}
+        {mode === 'spp' ? (
+          <>
+            <Text style={styles.sectionTitle}>Paired Devices (SPP)</Text>
+            {sppScan.pairedDevices.length === 0 ? (
+              <Text style={styles.emptyText}>
+                Tap &ldquo;Scan SPP Printers&rdquo; to load paired devices.
+              </Text>
+            ) : null}
+            {sppScan.pairedDevices.map((dev) => (
+              <Pressable
+                key={`paired-${dev.address}`}
+                style={styles.deviceCard}
+                onPress={() => {
+                  handleConnect(dev).catch(() => {});
+                }}
+              >
+                <Text style={styles.deviceName}>
+                  {dev.name || 'Unnamed Printer'}
+                </Text>
+                <Text style={styles.deviceAddr}>{dev.address}</Text>
+              </Pressable>
+            ))}
 
-        <Text style={styles.sectionTitle}>Discovered Devices</Text>
-        {scan.devices.length === 0 ? (
-          <Text style={styles.emptyText}>
-            No nearby devices discovered yet.
-          </Text>
-        ) : null}
-        {scan.devices.map((dev) => (
-          <Pressable
-            key={`found-${dev.address}`}
-            style={styles.deviceCard}
-            onPress={() => {
-              handleConnect(dev).catch(() => {});
-            }}
-          >
-            <Text style={styles.deviceName}>
-              {dev.name || 'Unnamed Printer'}
-            </Text>
-            <Text style={styles.deviceAddr}>{dev.address}</Text>
-          </Pressable>
-        ))}
+            <Text style={styles.sectionTitle}>Discovered Devices (SPP)</Text>
+            {sppScan.devices.length === 0 ? (
+              <Text style={styles.emptyText}>
+                No nearby devices discovered yet.
+              </Text>
+            ) : null}
+            {sppScan.devices.map((dev) => (
+              <Pressable
+                key={`found-${dev.address}`}
+                style={styles.deviceCard}
+                onPress={() => {
+                  handleConnect(dev).catch(() => {});
+                }}
+              >
+                <Text style={styles.deviceName}>
+                  {dev.name || 'Unnamed Printer'}
+                </Text>
+                <Text style={styles.deviceAddr}>{dev.address}</Text>
+              </Pressable>
+            ))}
+          </>
+        ) : (
+          <>
+            <Text style={styles.sectionTitle}>Discovered BLE Devices</Text>
+            {bleScan.devices.length === 0 ? (
+              <Text style={styles.emptyText}>
+                Tap &ldquo;Scan BLE Printers&rdquo; to find nearby BLE printers.
+              </Text>
+            ) : null}
+            {bleScan.devices.map((dev) => (
+              <Pressable
+                key={`ble-${dev.address}`}
+                style={styles.deviceCard}
+                onPress={() => {
+                  handleConnect(dev).catch(() => {});
+                }}
+              >
+                <Text style={styles.deviceName}>
+                  {dev.name || 'Unnamed BLE Device'}
+                </Text>
+                <Text style={styles.deviceAddr}>
+                  {dev.address} · RSSI {dev.rssi} dBm
+                </Text>
+              </Pressable>
+            ))}
+          </>
+        )}
       </ScrollView>
     </View>
   );
@@ -327,6 +416,29 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F4F6F9',
     paddingTop: StatusBar.currentHeight ?? 24,
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 10,
+  },
+  modeButton: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: '#E8EDF3',
+    alignItems: 'center',
+  },
+  modeActive: {
+    backgroundColor: '#0066CC',
+  },
+  modeText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  modeTextActive: {
+    color: '#FFFFFF',
   },
   container: {
     padding: 16,

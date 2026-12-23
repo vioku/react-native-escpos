@@ -1,4 +1,12 @@
 export {
+  Ble,
+  type BleConnectOptions,
+  type BleDevice,
+  type BleEventMap,
+  type BleScanOptions,
+} from './ble';
+
+export {
   Bluetooth,
   type BluetoothEventMap,
   type ConnectOptions,
@@ -45,8 +53,10 @@ export {
 } from './escpos';
 
 export {
+  createBlePrinter,
   createBluetoothPrinter,
   createPrinter,
+  type BlePrinterOptions,
   type BluetoothPrinterOptions,
   type Printer,
 } from './printer';

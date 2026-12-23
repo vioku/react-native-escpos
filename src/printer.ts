@@ -1,3 +1,4 @@
+import { Ble, type BleConnectOptions } from './ble';
 import { Bluetooth, type ConnectOptions } from './bluetooth';
 import { ReceiptBuilder } from './escpos/receipt';
 import type { PrinterTransport, WriteOptions } from './transport';
@@ -69,6 +70,28 @@ export async function createBluetoothPrinter(
   const transport = await Bluetooth.transport(address, {
     timeoutMs: options?.timeoutMs,
     insecure: options?.insecure,
+    autoRetry: options?.autoRetry,
+  });
+  return createPrinter(transport, options?.write);
+}
+
+export interface BlePrinterOptions extends BleConnectOptions {
+  write?: WriteOptions;
+}
+
+/**
+ * Shorthand helper: connects to `address` over BLE GATT and returns a `Printer` facade.
+ */
+export async function createBlePrinter(
+  address: string,
+  options?: BlePrinterOptions
+): Promise<Printer> {
+  const transport = await Ble.transport(address, {
+    timeoutMs: options?.timeoutMs,
+    serviceUuid: options?.serviceUuid,
+    writeCharacteristicUuid: options?.writeCharacteristicUuid,
+    notifyCharacteristicUuid: options?.notifyCharacteristicUuid,
+    mtu: options?.mtu,
     autoRetry: options?.autoRetry,
   });
   return createPrinter(transport, options?.write);

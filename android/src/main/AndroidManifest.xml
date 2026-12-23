@@ -25,8 +25,11 @@
     tools:targetApi="s" />
   <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
-  <!-- Do not block app installation on Android devices without Bluetooth hardware -->
+  <!-- Do not block app installation on Android devices without Bluetooth / BLE hardware -->
   <uses-feature
     android:name="android.hardware.bluetooth"
+    android:required="false" />
+  <uses-feature
+    android:name="android.hardware.bluetooth_le"
     android:required="false" />
 </manifest>

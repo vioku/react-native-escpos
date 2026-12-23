@@ -8,6 +8,12 @@
     "androidCxxLibName": "vioku_reactnativeescpos"
   },
   "autolinking": {
+    "BleManager": {
+      "android": {
+        "language": "kotlin",
+        "implementationClassName": "BleManager"
+      }
+    },
     "BluetoothManager": {
       "android": {
         "language": "kotlin",
