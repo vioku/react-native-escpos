@@ -1,6 +1,7 @@
 # @vioku/react-native-escpos
 
 [![npm version](https://img.shields.io/npm/v/@vioku/react-native-escpos.svg)](https://www.npmjs.com/package/@vioku/react-native-escpos)
+[![CI](https://github.com/vioku/react-native-escpos/actions/workflows/ci.yml/badge.svg)](https://github.com/vioku/react-native-escpos/actions/workflows/ci.yml)
 [![platform](https://img.shields.io/badge/platform-Android%20(API%2024%2B)-3DDC84?logo=android&logoColor=white)](./docs/getting-started.md)
 [![nitro](https://img.shields.io/badge/React%20Native-Nitro%20Modules-61DAFB?logo=react&logoColor=black)](https://nitro.margelo.com/)
 [![rust](https://img.shields.io/badge/core-Rust%20(Prebuilt%204%20ABIs)-DEA584?logo=rust&logoColor=black)](./docs/getting-started.md)
