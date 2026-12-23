@@ -1,6 +1,6 @@
 import { EscposError } from '../errors';
 import { concatBytes } from '../transport';
-import { Escpos } from './index';
+import { EscposCore as Escpos } from './encoder';
 import {
   RasterImage,
   type Align,
@@ -285,14 +285,14 @@ export class ReceiptBuilder {
 
   /**
    * Builds the complete receipt into a single `Uint8Array`.
-   * Executes any queued raw image decodes asynchronously (in parallel) while preserving order.
+   * Executes queued async ops (raw images / `mode: 'raster'` text) sequentially
+   * to keep peak memory usage low on constrained POS devices.
    */
   async build(): Promise<Uint8Array> {
-    const parts = await Promise.all(
-      this.ops.map((op) =>
-        op.kind === 'sync' ? Promise.resolve(op.run()) : op.run()
-      )
-    );
+    const parts: Uint8Array[] = [];
+    for (const op of this.ops) {
+      parts.push(op.kind === 'sync' ? op.run() : await op.run());
+    }
     return concatBytes(parts);
   }
 

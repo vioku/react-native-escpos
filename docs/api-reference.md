@@ -84,7 +84,7 @@ All builder methods return `this` for chaining (and can also be called imperativ
 
 | Method | Signature | Notes |
 | --- | --- | --- |
-| `build` | `() => Promise<Uint8Array>` | Compiles all queued commands (runs raw images & `mode: 'raster'` text in parallel while preserving order) |
+| `build` | `() => Promise<Uint8Array>` | Compiles all queued commands (runs raw images & `mode: 'raster'` text sequentially to keep peak memory low) |
 | `buildSync` | `() => Uint8Array` | Synchronous build; throws `EscposError('ASYNC_REQUIRED')` if any raw image or `mode: 'raster'` text is queued |
 
 ### Control Flow & `.group()` Scoping Rules

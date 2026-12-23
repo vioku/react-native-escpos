@@ -249,6 +249,11 @@ export const Bluetooth = {
             { enabled }
           )
         );
+      default:
+        throw new EscposError(
+          'INVALID_ARGUMENT',
+          `Unknown Bluetooth event: "${String(event)}"`
+        );
     }
   },
 };
