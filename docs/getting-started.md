@@ -6,44 +6,82 @@
 
 ## Requirements
 
-- **Android API 24+** (Android 7.0 Nougat through Android 16 / API 36).
-- **React Native New Architecture** with `react-native-nitro-modules` (`^0.37.2`).
-- **16KB Page Size Ready** — prebuilt `libescpos_ffi.so` binaries for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86` are aligned to `0x4000` (16KB) for Google Play Android 15+ compliance.
+- **Platform:** Android only — API 24 (Android 7.0) through API 36 (Android 16). iOS is not implemented yet.
+- **React Native:** New Architecture enabled, with `react-native-nitro-modules` (`^0.37.2`) installed as a direct dependency in your app.
+- **16KB Page Size Ready:** Prebuilt `libescpos_ffi.so` binaries for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86` are 16KB (`0x4000`) aligned for Google Play Android 15+ compliance.
 - **No Rust toolchain required** for app developers.
 
 ---
 
 ## Installation
 
-```bash
+`@vioku/react-native-escpos` declares `react-native-nitro-modules` as a `peerDependency`. Both packages must be listed in your app's `dependencies` so React Native Android autolinking registers the `:react-native-nitro-modules` Gradle project.
+
+### React Native CLI
+
+Install both packages using your package manager:
+
+```sh
 yarn add @vioku/react-native-escpos react-native-nitro-modules
 # or
 npm install @vioku/react-native-escpos react-native-nitro-modules
+# or
+bun add @vioku/react-native-escpos react-native-nitro-modules
 ```
 
-Then rebuild your Android app:
+React Native autolinking automatically links both Android native modules and merges the required Bluetooth permissions from `AndroidManifest.xml`.
 
-```bash
+Rebuild your Android app:
+
+```sh
 yarn android
 # or
 npm run android
 # or
-npx react-native run-android
+bun run android
 ```
+
+> [!NOTE]
+> **iOS:** iOS is currently disabled (`ios: null` in `react-native.config.js`). Running `pod install` will safely skip this package.
+
+### Expo
+
+> [!IMPORTANT]
+> **Expo Go is not supported** because this library includes custom native Nitro Modules and prebuilt Rust `.so` binaries. Use an **Expo Development Build** (`npx expo run:android` or EAS Build).
+
+1. Install both packages:
+
+   ```sh
+   npx expo install @vioku/react-native-escpos react-native-nitro-modules
+   ```
+
+2. Generate the native Android project (if using Continuous Native Generation / Prebuild):
+
+   ```sh
+   npx expo prebuild
+   ```
+
+3. Build and run your Android development build:
+
+   ```sh
+   npx expo run:android
+   ```
+
+No extra Expo config plugin is required for Android — Bluetooth permissions are merged automatically via the library's `AndroidManifest.xml`.
 
 ---
 
 ## Android Permissions (API 24–36)
 
-The library's `AndroidManifest.xml` automatically merges all required Bluetooth permissions:
+The library's `AndroidManifest.xml` automatically merges all required Bluetooth permissions for API 24–36:
 
-| Android Version | API Level | Runtime Permission Requested |
+| Android Version | API Level | Runtime Permission Requested by `Bluetooth.requestPermissions()` |
 | --- | --- | --- |
-| Android 7 – 9 | 24 – 28 | `ACCESS_FINE_LOCATION` (for discovery; `BLUETOOTH`/`BLUETOOTH_ADMIN` are install-time normal permissions) |
-| Android 10 – 11 | 29 – 30 | `ACCESS_FINE_LOCATION` (for discovery) |
-| Android 12+ | 31 – 36 | `BLUETOOTH_SCAN` (with `neverForLocation` flag — GPS not required) + `BLUETOOTH_CONNECT` |
+| Android 7 – 9 | 24 – 28 | `ACCESS_FINE_LOCATION` (for discovery; `BLUETOOTH` / `BLUETOOTH_ADMIN` are install-time normal permissions) |
+| Android 10 – 11 | 29 – 30 | `ACCESS_FINE_LOCATION` (Location Services must also be ON for discovery) |
+| Android 12+ | 31 – 36 | `BLUETOOTH_SCAN` (declared with `neverForLocation` — GPS not required) + `BLUETOOTH_CONNECT` |
 
-Call `Bluetooth.requestPermissions()` before scanning or connecting:
+Always check hardware support, request permissions, and ensure Bluetooth is enabled before scanning or connecting:
 
 ```ts
 import { Bluetooth } from '@vioku/react-native-escpos';
@@ -60,7 +98,7 @@ async function ensureBluetoothReady(): Promise<boolean> {
 
   const enabled = await Bluetooth.isEnabled();
   if (!enabled) {
-    return Bluetooth.requestEnable(); // Shows system Android prompt
+    return Bluetooth.requestEnable(); // Opens Android system prompt
   }
 
   return true;
@@ -71,6 +109,8 @@ async function ensureBluetoothReady(): Promise<boolean> {
 
 ## Your First Print
 
+Always wrap printing in `try / finally` so the Bluetooth SPP socket is closed cleanly even if writing fails:
+
 ```ts
 import {
   Bluetooth,
@@ -79,26 +119,33 @@ import {
   createBluetoothPrinter,
 } from '@vioku/react-native-escpos';
 
-async function printHello(macAddress: string) {
+async function printFirstReceipt(macAddress: string): Promise<void> {
   try {
     const granted = await Bluetooth.requestPermissions();
-    if (!granted) return;
+    if (!granted) {
+      return;
+    }
 
     const printer = await createBluetoothPrinter(macAddress, {
       timeoutMs: 8000,
     });
 
-    const receipt = Escpos.receipt({ paper: 58 })
-      .text('HELLO WORLD', { align: 'center', bold: true, size: [2, 2] })
-      .hr('-')
-      .row('Item 1', 'Rp 15.000')
-      .cut();
+    try {
+      const receipt = Escpos.receipt({ paper: 58 })
+        .text('HELLO WORLD', { align: 'center', bold: true, size: [2, 2] })
+        .hr('-')
+        .row('Item 1', 'Rp 15.000')
+        .cut({ feedLines: 3 });
 
-    await printer.print(receipt, { chunkSize: 512, delayMs: 10 });
-    await printer.disconnect();
+      await printer.print(receipt, { chunkSize: 512, delayMs: 10 });
+    } finally {
+      await printer.disconnect();
+    }
   } catch (err) {
     if (err instanceof EscposError) {
-      console.error(err.code, err.message);
+      console.error(`[${err.code}] ${err.message}`);
+    } else {
+      throw err;
     }
   }
 }
@@ -110,7 +157,7 @@ async function printHello(macAddress: string) {
 
 Consumers never need this. If you are modifying the Rust crates in this repository:
 
-```bash
+```sh
 # Build all 4 Android ABI shared libraries into android/src/main/jniLibs/
 cd rust
 cargo ndk --platform 24 -t arm64-v8a -t armeabi-v7a -t x86_64 -t x86 \
@@ -119,10 +166,10 @@ cargo ndk --platform 24 -t arm64-v8a -t armeabi-v7a -t x86_64 -t x86 \
 
 Or opt in via Gradle:
 
-```bash
+```sh
 ESCPOS_BUILD_FROM_SOURCE=1 yarn example android
 ```
 
 ---
 
-[← Docs Hub](./README.md) · [Next: Receipt Builder →](./receipt-builder.md)
+[Docs Hub](./README.md) · **Getting Started** · [Next: Receipt Builder →](./receipt-builder.md)

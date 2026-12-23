@@ -2,18 +2,37 @@
 
 [← Back to README](../README.md)
 
-Welcome to the `@vioku/react-native-escpos` documentation. Everything is split into focused guides so you can find what you need quickly.
+Complete documentation for `@vioku/react-native-escpos`, organized from initial setup through printing guides, API reference, and troubleshooting.
 
-## Guides
+---
 
-1. **[Getting Started](./getting-started.md)** — Requirements, installation, Android API 24–36 permission handling, and your first receipt.
-2. **[Receipt Builder](./receipt-builder.md)** — Fluent receipt composition with `.group()`, `.each()`, `.if()`, scoped styles, tables, QR codes, barcodes, and `.build()` vs `.buildSync()`.
-3. **[Multilingual Text & Images](./multilingual-and-images.md)** — Native printer code pages, universal `mode: 'raster'` text (Japanese, Chinese, Korean, Hindi, Thai, Arabic RTL, Emoji), logo caching with `Escpos.prepareImage()`, dithering, and vertical raster banding.
-4. **[Bluetooth & Transports](./bluetooth-and-transport.md)** — Scanning, pairing/unpairing, reliable SPP connections, chunked flow control, events, two-way printer status (`read()` / `Escpos.status()`), and building custom `PrinterTransport` adapters (TCP/USB/Mock).
-5. **[TSC Label Printing](./tsc-labels.md)** — Printing thermal sticker/shipping labels using `Tsc.label()`.
-6. **[React Hooks](./react-hooks.md)** — Using `@vioku/react-native-escpos/react` (`useBluetoothState`, `useBluetoothScan`, `usePrinter`).
-7. **[API Reference](./api-reference.md)** — Complete method signatures, option interfaces, allowed values, and `EscposErrorCode` list.
-8. **[Troubleshooting & FAQ](./troubleshooting.md)** — Fixing corrupted images, non-Latin scripts, budget printer pairing, and Android 10–11 discovery.
+## Getting Started
+
+- **[Getting Started](./getting-started.md)** — Requirements, installation (`npm`, `Yarn`, `Bun`), React Native CLI setup, Expo Development Build setup, Android API 24–36 permission flow, and your first receipt.
+
+## Core Concepts
+
+- **[Bluetooth & Transports](./bluetooth-and-transport.md)** — Connection lifecycle, scanning & paired devices, reliable SPP options, chunked writes, events, two-way `read()` status queries, and custom `PrinterTransport` adapters.
+- **[React Hooks](./react-hooks.md)** — Using `@vioku/react-native-escpos/react` (`useBluetoothState`, `useBluetoothScan`, `usePrinter`) with automatic listener cleanup.
+
+## Printing Guides
+
+- **[Receipt Builder](./receipt-builder.md)** — Paper sizing, text formatting, `.group()`, `.each()`, `.if()`, rows, tables, QR codes, 1D barcodes, `.build()` vs `.buildSync()`, and the stateless low-level API.
+- **[Multilingual Text & Images](./multilingual-and-images.md)** — Native printer code pages, universal `mode: 'raster'` text (Japanese, Chinese, Korean, Hindi, Thai, Arabic RTL, Emoji), caching with `Escpos.prepareText()` / `Escpos.prepareImage()`, dithering modes, and vertical raster banding.
+- **[TSC Label Printing](./tsc-labels.md)** — Declarative TSPL thermal label printing with `Tsc.label()`.
+
+## API Reference
+
+- **[API Reference](./api-reference.md)** — All top-level and `/react` exports, method signatures, option tables with allowed values and defaults, TypeScript interfaces (`Printer`, `PrinterTransport`, `PrinterDevice`, `RasterImage`), and `EscposErrorCode`.
+
+## Resources
+
+- **[Troubleshooting & FAQ](./troubleshooting.md)** — Resolving Gradle autolinking errors, corrupted raster output, non-Latin scripts, budget printer pairing, Android 10–11 discovery, and QR fallbacks.
+- **[Example App](../example/src/App.tsx)** — Runnable React Native example screen demonstrating scanning, connecting, and printing receipts.
+- **[Changelog / Releases](https://github.com/vioku/react-native-escpos/releases)** — Release notes for each published version.
+- **[Contributing Guide](../CONTRIBUTING.md)** — Building the Rust core and running tests locally.
+
+---
 
 ## Architecture Overview
 
@@ -27,3 +46,7 @@ Your React Native App (TypeScript)
  └── Printer / PrinterTransport
       └── BluetoothManager (Kotlin) ──► Android Bluetooth SPP (API 24–36)
 ```
+
+- **Encoding is decoupled from I/O:** `Escpos` and `Tsc` only produce `Uint8Array` byte payloads. They never touch sockets directly.
+- **Transport layer:** `Printer` wraps any `PrinterTransport` (`Bluetooth.transport(...)` or a custom TCP/USB/mock implementation).
+- **Structured errors:** Every native Rust, C++, and Kotlin failure is normalized into an `EscposError` with a stable `EscposErrorCode`.

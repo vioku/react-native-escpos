@@ -9,6 +9,8 @@
 For fast printing on printers that include the required code page in firmware ROM:
 
 ```ts
+import { Escpos } from '@vioku/react-native-escpos';
+
 Escpos.text('Terima kasih! Rp 50.000', { encoding: 'cp437' });
 Escpos.text('Café Crème €5,50 £4.20', { encoding: 'cp1252' });
 Escpos.text('拿铁咖啡 25元', { encoding: 'gbk' });       // automatically wraps FS & / FS .

@@ -145,7 +145,16 @@ const receipt = await Escpos.receipt({ paper: 58 })
 | `write` | `(data: Uint8Array, options?: WriteOptions) => Promise<number>` |
 | `read` | `(timeoutMs?: number) => Promise<Uint8Array>` |
 | `transport` | `(address: string, options?: ConnectOptions) => Promise<PrinterTransport>` |
-| `on` | `<E extends keyof BluetoothEventMap>(event: E, listener) => () => void` |
+| `on` | `<E extends keyof BluetoothEventMap>(event: E, listener) => () => void` *(throws `INVALID_ARGUMENT` on unknown event)* |
+
+### `PrinterDevice`
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `name` | `string` | Advertised Bluetooth device name (may be empty) |
+| `address` | `string` | Bluetooth MAC address (`XX:XX:XX:XX:XX:XX`) |
+| `bonded` | `boolean` | Whether the device is paired in Android settings |
+| `connected` | `boolean` | Whether this device is currently connected via SPP |
 
 ### `BluetoothEventMap`
 
@@ -155,6 +164,65 @@ const receipt = await Escpos.receipt({ paper: 58 })
 - `disconnected`: `{ address: string }`
 - `connectionFailed`: `{ address: string; reason: string }`
 - `bluetoothStateChanged`: `{ enabled: boolean }`
+
+---
+
+## `Printer`, `PrinterTransport` & Helpers
+
+### `Printer`
+
+Returned by `createPrinter(transport, defaultWriteOptions?)` and `createBluetoothPrinter(address, options?)`:
+
+| Method | Signature | Description |
+| --- | --- | --- |
+| `print` | `(data: Uint8Array \| ReceiptBuilder, options?: WriteOptions) => Promise<number>` | Builds a `ReceiptBuilder` if passed, writes bytes to the transport, and returns bytes written |
+| `read` *(optional)* | `(timeoutMs?: number) => Promise<Uint8Array>` | Present when the underlying `PrinterTransport` implements `read()` |
+| `disconnect` | `() => Promise<void>` | Closes the underlying transport |
+
+### `PrinterTransport`
+
+| Method | Signature | Required |
+| --- | --- | --- |
+| `write` | `(data: Uint8Array, options?: WriteOptions) => Promise<number>` | Yes |
+| `disconnect` | `() => Promise<void>` | Yes |
+| `read` | `(timeoutMs?: number) => Promise<Uint8Array>` | No |
+
+### `BluetoothPrinterOptions`
+
+Extends `ConnectOptions` with:
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `write` | `WriteOptions` | Default chunking options applied to `printer.print()` |
+
+### `RasterImage`
+
+Pre-decoded, 1-bit monochrome bitmap returned by `Escpos.prepareImage()` and `Escpos.prepareText()`:
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `widthDots` | `number` | Image width in thermal printer dots |
+| `heightDots` | `number` | Image height in thermal printer dots |
+| `widthBytes` | `number` | Packed row stride in bytes (`Math.ceil(widthDots / 8)`) |
+| `data` | `Uint8Array` | Packed 1-bit monochrome raster buffer |
+
+### Utility Helpers
+
+| Function | Signature | Description |
+| --- | --- | --- |
+| `resolvePaper` | `(paper?: PaperConfig) => ResolvedPaper` | Resolves `58`, `80`, or custom config to `{ dotsPerLine, charsPerLine }` |
+| `concatBytes` | `(chunks: ReadonlyArray<Uint8Array \| null \| undefined \| false>) => Uint8Array` | Concatenates byte chunks while skipping falsy entries |
+| `toEscposError` | `(err: unknown, fallbackCode?: EscposErrorCode) => EscposError` | Normalizes native Rust/C++/Kotlin or JS errors into `EscposError` |
+
+---
+
+## React Hooks (`@vioku/react-native-escpos/react`)
+
+| Hook | Return Properties & Methods |
+| --- | --- |
+| `useBluetoothState()` | `{ supported: boolean; enabled: boolean; loading: boolean; refresh(): Promise<void>; requestEnable(): Promise<boolean>; requestPermissions(): Promise<boolean> }` (`BluetoothStateResult`) |
+| `useBluetoothScan()` | `{ devices: PrinterDevice[]; pairedDevices: PrinterDevice[]; scanning: boolean; error: EscposError \| null; startScan(): Promise<void>; stopScan(): Promise<void>; refreshPaired(): Promise<void> }` (`BluetoothScanResult`) |
+| `usePrinter()` | `{ device: PrinterDevice \| null; connected: boolean; connecting: boolean; printing: boolean; error: EscposError \| null; connect(address, options?): Promise<void>; disconnect(): Promise<void>; print(data, options?): Promise<number> }` (`PrinterHookResult`) |
 
 ---
 
@@ -278,6 +346,9 @@ const receipt = await Escpos.receipt({ paper: 58 })
 | `background` *(ImageOptions)* | `'white' \| 'black'` | `'white'` (PNG alpha composite) |
 | `maxBandHeight` | `0–65535` (`0` disables banding) | `256` |
 | `cut` | `boolean \| CutOptions` | `false` (`true` = partial cut + 3 feed lines) |
+| `bold` *(RasterTextOptions)* | `boolean` | `false` |
+| `underline` *(RasterTextOptions)* | `'none' \| 'single' \| 'double' \| boolean` | `'none'` (any non-`'none'`/`true` enables underline) |
+| `invert` *(RasterTextOptions)* | `boolean` | `false` |
 | `fontSize` *(RasterTextOptions)* | `8–160` (px) | `24` |
 | `lineSpacing` *(RasterTextOptions)* | `0.8–3.0` | `1.15` |
 

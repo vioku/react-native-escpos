@@ -4,20 +4,22 @@
 
 ---
 
-Optional React hooks are exported from the `@vioku/react-native-escpos/react` subpath so components don't need manual `useEffect` event subscription/cleanup boilerplate.
+Optional React hooks are exported from the `@vioku/react-native-escpos/react` subpath so components do not need manual `useEffect` event subscription and cleanup boilerplate.
 
 ## Available Hooks
 
-- **`useBluetoothState()`** — tracks hardware support & enabled state, subscribes to `bluetoothStateChanged`, exposes `requestPermissions()` and `requestEnable()`.
-- **`useBluetoothScan()`** — manages paired devices and deduplicated discovered devices with `startScan()`, `stopScan()`, and `refreshPaired()`.
-- **`usePrinter()`** — manages active connected device, `connecting`/`printing` loading states, `error`, `connect()`, `disconnect()`, and `print()`.
+| Hook | Return Type | Purpose |
+| --- | --- | --- |
+| `useBluetoothState()` | `BluetoothStateResult` | Tracks `supported`, `enabled`, `loading`; subscribes to `bluetoothStateChanged`; exposes `refresh()`, `requestEnable()`, `requestPermissions()`. |
+| `useBluetoothScan()` | `BluetoothScanResult` | Tracks `pairedDevices`, deduplicated `devices`, `scanning`, `error`; subscribes to `deviceFound` & `discoveryFinished`; exposes `startScan()`, `stopScan()`, `refreshPaired()`. |
+| `usePrinter()` | `PrinterHookResult` | Tracks `device`, `connected`, `connecting`, `printing`, `error`; subscribes to `connected` & `disconnected`; exposes `connect()`, `disconnect()`, `print()`. |
 
 ## Example Screen
 
 ```tsx
 import { useCallback } from 'react';
-import { Button, FlatList, Text, View } from 'react-native';
-import { Escpos } from '@vioku/react-native-escpos';
+import { Alert, Button, FlatList, Text, View } from 'react-native';
+import { Escpos, EscposError } from '@vioku/react-native-escpos';
 import {
   useBluetoothScan,
   useBluetoothState,
@@ -31,20 +33,44 @@ export function PrinterScreen() {
 
   const onScan = useCallback(async () => {
     const ok = await bt.requestPermissions();
-    if (!ok) return;
-    if (!bt.enabled && !(await bt.requestEnable())) return;
+    if (!ok) {
+      return;
+    }
+    if (!bt.enabled && !(await bt.requestEnable())) {
+      return;
+    }
     await scan.refreshPaired();
     await scan.startScan();
   }, [bt, scan]);
 
-  const onPrint = useCallback(async () => {
-    const receipt = Escpos.receipt({ paper: 58 })
-      .text('TOKO MAJU', { align: 'center', bold: true, size: [2, 2] })
-      .hr('=')
-      .row('Kopi Susu x2', 'Rp 36.000')
-      .cut();
+  const onConnect = useCallback(
+    async (address: string) => {
+      try {
+        await scan.stopScan();
+        await printer.connect(address, { timeoutMs: 8000 });
+      } catch (err) {
+        const message =
+          err instanceof EscposError ? `[${err.code}] ${err.message}` : String(err);
+        Alert.alert('Connect Failed', message);
+      }
+    },
+    [printer, scan]
+  );
 
-    await printer.print(receipt, { chunkSize: 512, delayMs: 10 });
+  const onPrint = useCallback(async () => {
+    try {
+      const receipt = Escpos.receipt({ paper: 58 })
+        .text('TOKO MAJU', { align: 'center', bold: true, size: [2, 2] })
+        .hr('=')
+        .row('Kopi Susu x2', 'Rp 36.000')
+        .cut();
+
+      await printer.print(receipt, { chunkSize: 512, delayMs: 10 });
+    } catch (err) {
+      const message =
+        err instanceof EscposError ? `[${err.code}] ${err.message}` : String(err);
+      Alert.alert('Print Failed', message);
+    }
   }, [printer]);
 
   return (
@@ -56,11 +82,17 @@ export function PrinterScreen() {
       />
 
       {printer.connected && (
-        <Button
-          title={printer.printing ? 'Printing...' : 'Print Receipt'}
-          onPress={onPrint}
-          disabled={printer.printing}
-        />
+        <>
+          <Button
+            title={printer.printing ? 'Printing...' : 'Print Receipt'}
+            onPress={onPrint}
+            disabled={printer.printing}
+          />
+          <Button
+            title="Disconnect"
+            onPress={() => printer.disconnect().catch(() => {})}
+          />
+        </>
       )}
 
       <FlatList
@@ -69,7 +101,7 @@ export function PrinterScreen() {
         renderItem={({ item }) => (
           <Button
             title={`${item.name || 'Printer'} (${item.address})`}
-            onPress={() => printer.connect(item.address)}
+            onPress={() => onConnect(item.address)}
           />
         )}
       />
