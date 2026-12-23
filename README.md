@@ -5,7 +5,7 @@
 [![nitro](https://img.shields.io/badge/React%20Native-Nitro%20Modules-61DAFB?logo=react&logoColor=black)](https://nitro.margelo.com/)
 [![rust](https://img.shields.io/badge/core-Rust%20(Prebuilt%204%20ABIs)-DEA584?logo=rust&logoColor=black)](./docs/getting-started.md)
 [![16kb](https://img.shields.io/badge/Android%2015%2B-16KB%20Page%20Aligned-0A7EA4)](./docs/getting-started.md)
-[![license](https://img.shields.io/npm/l/@vioku/react-native-escpos.svg)](./LICENSE)
+[![license](https://img.shields.io/github/license/vioku/react-native-escpos.svg)](./LICENSE)
 
 Modern, high-performance **React Native thermal printer** library for **ESC/POS receipts**, **TSC / TSPL labels**, and **Android Bluetooth Classic (SPP)** — built for **React Native New Architecture (Nitro Modules)** and POS apps.
 
