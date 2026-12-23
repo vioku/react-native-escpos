@@ -6,9 +6,9 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "MIT"
 repository = "https://github.com/vioku/react-native-escpos"
 
@@ -39,5 +39,4 @@ missing_panics_doc = "allow"
 opt-level = "z"
 lto = "fat"
 codegen-units = 1
-panic = "abort"
 strip = true

@@ -72,7 +72,7 @@ fn rgba_to_grayscale(rgba: &RgbaImage, background: AlphaBackground) -> Vec<u8> {
     };
 
     let mut gray = Vec::with_capacity(rgba.data.len() / 4);
-    for px in rgba.data.chunks_exact(4) {
+    for px in rgba.data.as_chunks::<4>().0 {
         let a = u32::from(px[3]);
         let inv_a = 255 - a;
 

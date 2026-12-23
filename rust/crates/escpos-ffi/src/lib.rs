@@ -1,6 +1,6 @@
 //! Thin C ABI FFI layer over `escpos-core`.
 //!
-//! Exposed as a `staticlib` (`libescpos_ffi.a`) linked into the Android C++
+//! Exposed as a `cdylib` (`libescpos_ffi.so`) linked into the Android C++
 //! Nitro `HybridObject` library. All exported functions catch Rust panics
 //! before crossing the C ABI boundary.
 

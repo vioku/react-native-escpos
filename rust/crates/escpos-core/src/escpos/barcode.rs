@@ -141,7 +141,7 @@ fn prepare_payload(data: &str, format: BarcodeFormat) -> Result<Vec<u8>> {
             }
         }
         BarcodeFormat::Itf => {
-            if !data.bytes().all(|b| b.is_ascii_digit()) || data.len() % 2 != 0 {
+            if !data.bytes().all(|b| b.is_ascii_digit()) || !data.len().is_multiple_of(2) {
                 return Err(Error::invalid_argument(
                     "ITF barcode requires an even number of ASCII digits",
                 ));

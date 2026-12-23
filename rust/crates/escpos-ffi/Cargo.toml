@@ -1,6 +1,6 @@
 [package]
 name = "escpos-ffi"
-description = "C ABI staticlib bridge for escpos-core."
+description = "C ABI shared library (cdylib) bridge for escpos-core."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

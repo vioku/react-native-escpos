@@ -84,6 +84,9 @@ fn decode_png(bytes: &[u8]) -> Result<RgbaImage> {
         .read_info()
         .map_err(|err| Error::invalid_image(format!("failed to read PNG header: {err}")))?;
 
+    // Validate header dimensions BEFORE allocating output buffer to prevent OOM on huge/malicious PNGs.
+    validate_dimensions(reader.info().width, reader.info().height)?;
+
     let mut buf = vec![0u8; reader.output_buffer_size()];
     let info = reader
         .next_frame(&mut buf)
@@ -105,14 +108,14 @@ fn decode_png(bytes: &[u8]) -> Result<RgbaImage> {
         ColorType::Rgba => raw.to_vec(),
         ColorType::Rgb => {
             let mut out = Vec::with_capacity(pixel_count * 4);
-            for chunk in raw.chunks_exact(3) {
+            for chunk in raw.as_chunks::<3>().0 {
                 out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
             }
             out
         }
         ColorType::GrayscaleAlpha => {
             let mut out = Vec::with_capacity(pixel_count * 4);
-            for chunk in raw.chunks_exact(2) {
+            for chunk in raw.as_chunks::<2>().0 {
                 out.extend_from_slice(&[chunk[0], chunk[0], chunk[0], chunk[1]]);
             }
             out
@@ -162,7 +165,7 @@ fn decode_jpeg(bytes: &[u8]) -> Result<RgbaImage> {
         ColorSpace::RGBA => pixels,
         ColorSpace::RGB => {
             let mut out = Vec::with_capacity((pixels.len() / 3) * 4);
-            for chunk in pixels.chunks_exact(3) {
+            for chunk in pixels.as_chunks::<3>().0 {
                 out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
             }
             out
