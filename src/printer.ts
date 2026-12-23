@@ -1,0 +1,75 @@
+import { Bluetooth, type ConnectOptions } from './bluetooth';
+import { ReceiptBuilder } from './escpos/receipt';
+import type { PrinterTransport, WriteOptions } from './transport';
+
+export interface Printer {
+  /**
+   * Writes encoded bytes (or builds and writes a `ReceiptBuilder`) to the transport.
+   * Returns the total number of bytes written.
+   */
+  print(
+    data: Uint8Array | ReceiptBuilder,
+    options?: WriteOptions
+  ): Promise<number>;
+
+  /**
+   * Reads raw response bytes from the transport when supported (e.g. two-way SPP status).
+   */
+  read?(timeoutMs?: number): Promise<Uint8Array>;
+
+  /**
+   * Closes the underlying transport connection.
+   */
+  disconnect(): Promise<void>;
+}
+
+/**
+ * Creates a transport-agnostic `Printer` facade.
+ */
+export function createPrinter(
+  transport: PrinterTransport,
+  defaultWriteOptions?: WriteOptions
+): Printer {
+  const printer: Printer = {
+    async print(
+      data: Uint8Array | ReceiptBuilder,
+      options?: WriteOptions
+    ): Promise<number> {
+      const payload =
+        data instanceof ReceiptBuilder ? await data.build() : data;
+      return transport.write(payload, {
+        ...defaultWriteOptions,
+        ...options,
+      });
+    },
+    disconnect(): Promise<void> {
+      return transport.disconnect();
+    },
+  };
+
+  if (transport.read) {
+    const readFn = transport.read.bind(transport);
+    printer.read = (timeoutMs?: number) => readFn(timeoutMs);
+  }
+
+  return printer;
+}
+
+export interface BluetoothPrinterOptions extends ConnectOptions {
+  write?: WriteOptions;
+}
+
+/**
+ * Shorthand helper: connects to `address` over Bluetooth SPP and returns a `Printer` facade.
+ */
+export async function createBluetoothPrinter(
+  address: string,
+  options?: BluetoothPrinterOptions
+): Promise<Printer> {
+  const transport = await Bluetooth.transport(address, {
+    timeoutMs: options?.timeoutMs,
+    insecure: options?.insecure,
+    autoRetry: options?.autoRetry,
+  });
+  return createPrinter(transport, options?.write);
+}

@@ -1,0 +1,23 @@
+[package]
+name = "escpos-core"
+description = "Pure Rust ESC/POS and TSC thermal printer command encoder."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+base64.workspace = true
+encoding_rs.workspace = true
+png.workspace = true
+qrcodegen.workspace = true
+unicode-width.workspace = true
+zune-jpeg.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

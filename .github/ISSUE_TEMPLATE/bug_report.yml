@@ -1,0 +1,86 @@
+name: 🐛 Bug report
+description: Report a reproducible bug or regression in this library.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        # Bug report
+
+        👋 Hi! Please fill out the details below so we can reproduce and fix the issue quickly.
+  - type: checkboxes
+    attributes:
+      label: Before submitting
+      options:
+        - label: I tested using the latest version of `@vioku/react-native-escpos`.
+          required: true
+        - label: I checked existing issues and [Troubleshooting docs](https://github.com/vioku/react-native-escpos/blob/main/docs/troubleshooting.md).
+          required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: Bug summary
+      description: Clear and concise description of what happened vs what you expected. Include error messages, `EscposError.code`, or logcat traces if available.
+    validations:
+      required: true
+  - type: input
+    id: library-version
+    attributes:
+      label: Library version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: android-device
+    attributes:
+      label: Android version & device
+      description: e.g. Android 14 (API 34), Samsung Galaxy A54
+      placeholder: "Android 14 (API 34), Pixel 7"
+    validations:
+      required: true
+  - type: input
+    id: printer-model
+    attributes:
+      label: Thermal printer brand & model
+      description: e.g. Xprinter XP-58IIH, Epson TM-T82, RPP02N, Sunmi V2, TSC TTP-244
+      placeholder: "Xprinter XP-58IIH (58mm Bluetooth SPP)"
+    validations:
+      required: true
+  - type: dropdown
+    id: protocol
+    attributes:
+      label: Protocol / Area
+      options:
+        - ESC/POS (Text / Layout / QR / Barcode)
+        - ESC/POS (Image / Raster Text)
+        - TSC / TSPL Labels
+        - Bluetooth (Permissions / Scan / Connect / Write)
+        - React Hooks
+        - Build / Android Gradle / NDK
+    validations:
+      required: true
+  - type: textarea
+    id: steps-to-reproduce
+    attributes:
+      label: Steps to reproduce & code snippet
+      description: Minimal code snippet and steps to reproduce the issue.
+      value: |
+        1. …
+        2. …
+    validations:
+      required: true
+  - type: textarea
+    id: react-native-info
+    attributes:
+      label: Environment info (optional)
+      description: Output of `npx react-native info` (or React Native & `react-native-nitro-modules` versions).
+      render: shell
+    validations:
+      required: false
+  - type: input
+    id: reproducible-example
+    attributes:
+      label: Reproducible example repository (optional)
+      description: Link to a GitHub repo reproducing the issue, if applicable.
+    validations:
+      required: false

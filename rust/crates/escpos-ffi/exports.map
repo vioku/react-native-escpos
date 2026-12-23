@@ -1,0 +1,7 @@
+{
+  global:
+    escpos_*;
+    tsc_*;
+  local:
+    *;
+};

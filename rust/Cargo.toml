@@ -1,0 +1,43 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/escpos-core",
+    "crates/escpos-ffi",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/vioku/react-native-escpos"
+
+[workspace.dependencies]
+escpos-core = { path = "crates/escpos-core" }
+base64 = "0.22"
+encoding_rs = "0.8"
+png = "0.17"
+proptest = "1"
+qrcodegen = "1.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-width = "0.2"
+zune-jpeg = "0.4"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

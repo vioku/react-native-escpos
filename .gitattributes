@@ -1,0 +1,9 @@
+*.pbxproj -text
+# specific for windows script files
+*.bat text eol=crlf
+
+# GitHub Linguist language statistics
+.yarn/** linguist-vendored
+example/** linguist-documentation
+*.config.js linguist-generated
+*.config.mjs linguist-generated

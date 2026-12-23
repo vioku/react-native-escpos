@@ -1,0 +1,25 @@
+name: 💡 Feature request
+description: Suggest a new feature, transport, or API improvement.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the use case or pain point (e.g. TCP/LAN transport, USB OTG, specific ESC/POS or TSC command, iOS support).
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API or solution
+      description: Share how you would like to use this feature in TypeScript (optional code snippet).
+    validations:
+      required: false
+  - type: input
+    id: printer-model
+    attributes:
+      label: Target printer model (optional)
+      placeholder: "e.g. Epson TM-T88VI, Xprinter XP-80T"
+    validations:
+      required: false

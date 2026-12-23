@@ -1,0 +1,37 @@
+{
+  "cxxNamespace": ["vioku_reactnativeescpos"],
+  "ios": {
+    "iosModuleName": "ViokuReactNativeEscpos"
+  },
+  "android": {
+    "androidNamespace": ["vioku", "reactnativeescpos"],
+    "androidCxxLibName": "vioku_reactnativeescpos"
+  },
+  "autolinking": {
+    "BluetoothManager": {
+      "android": {
+        "language": "kotlin",
+        "implementationClassName": "BluetoothManager"
+      }
+    },
+    "EscposEncoder": {
+      "android": {
+        "language": "c++",
+        "implementationClassName": "HybridEscposEncoder"
+      }
+    },
+    "TscEncoder": {
+      "android": {
+        "language": "c++",
+        "implementationClassName": "HybridTscEncoder"
+      }
+    },
+    "TextRenderer": {
+      "android": {
+        "language": "kotlin",
+        "implementationClassName": "TextRenderer"
+      }
+    }
+  },
+  "ignorePaths": ["node_modules"]
+}
