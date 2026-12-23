@@ -11,8 +11,10 @@ Optional React hooks are exported from the `@vioku/react-native-escpos/react` su
 | Hook | Return Type | Purpose |
 | --- | --- | --- |
 | `useBluetoothState()` | `BluetoothStateResult` | Tracks `supported`, `enabled`, `loading`; subscribes to `bluetoothStateChanged`; exposes `refresh()`, `requestEnable()`, `requestPermissions()`. |
-| `useBluetoothScan()` | `BluetoothScanResult` | Tracks `pairedDevices`, deduplicated `devices`, `scanning`, `error`; subscribes to `deviceFound` & `discoveryFinished`; exposes `startScan()`, `stopScan()`, `refreshPaired()`. |
-| `usePrinter()` | `PrinterHookResult` | Tracks `device`, `connected`, `connecting`, `printing`, `error`; subscribes to `connected` & `disconnected`; exposes `connect()`, `disconnect()`, `print()`. |
+| `useBluetoothScan()` | `BluetoothScanResult` | Tracks Classic SPP `pairedDevices`, deduplicated `devices`, `scanning`, `error`; subscribes to `deviceFound` & `discoveryFinished`; exposes `startScan()`, `stopScan()`, `refreshPaired()`. |
+| `usePrinter()` | `PrinterHookResult` | Manages active Classic SPP connection (`device`, `connected`, `connecting`, `printing`, `error`, `connect()`, `disconnect()`, `print()`). |
+| `useBleScan()` | `BleScanResult` | Tracks deduplicated BLE `devices` (with `rssi`), `scanning`, `error`; subscribes to `deviceFound`, `scanFinished`, & `scanFailed`; exposes `startScan(options?)`, `stopScan()`. |
+| `useBlePrinter()` | `BlePrinterHookResult` | Manages active BLE GATT connection (`device`, `connected`, `connecting`, `printing`, `error`, `connect(address, options?)`, `disconnect()`, `print()`). |
 
 ## Example Screen
 
@@ -108,6 +110,26 @@ export function PrinterScreen() {
     </View>
   );
 }
+```
+
+## Using BLE Hooks (`useBleScan` & `useBlePrinter`)
+
+For BLE printers, swap `useBluetoothScan` and `usePrinter` for `useBleScan` and `useBlePrinter` — `useBluetoothState` still tracks Bluetooth permissions and adapter state for both Classic and BLE:
+
+```tsx
+import { useBlePrinter, useBleScan, useBluetoothState } from '@vioku/react-native-escpos/react';
+
+const bt = useBluetoothState();
+const bleScan = useBleScan();
+const blePrinter = useBlePrinter();
+
+// Start BLE scan (auto-stops after 10s)
+await bt.requestPermissions();
+await bleScan.startScan({ timeoutMs: 10_000 });
+
+// Connect & print
+await blePrinter.connect(device.address, { timeoutMs: 10_000 });
+await blePrinter.print(receipt, { delayMs: 5 });
 ```
 
 ---

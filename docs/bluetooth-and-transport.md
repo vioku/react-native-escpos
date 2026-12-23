@@ -152,9 +152,95 @@ if (response.length > 0) {
 
 ---
 
+## Bluetooth Low Energy (BLE)
+
+For dual-mode or BLE-only thermal printers, use the `Ble` namespace and `createBlePrinter()`. `Ble` shares the same Android runtime permission flow (`API 24–36`, `neverForLocation` on Android 12+) and returns the same `PrinterTransport` interface as Bluetooth Classic.
+
+### Scanning & Connecting Over BLE
+
+```ts
+import {
+  Ble,
+  Escpos,
+  EscposError,
+  createBlePrinter,
+} from '@vioku/react-native-escpos';
+
+async function scanAndPrintBle(): Promise<void> {
+  const granted = await Ble.requestPermissions();
+  if (!granted) {
+    throw new Error('Bluetooth permission denied');
+  }
+  if (!(await Ble.isEnabled())) {
+    const enabled = await Ble.requestEnable();
+    if (!enabled) {
+      throw new Error('Bluetooth is disabled');
+    }
+  }
+
+  const unsubFound = Ble.on('deviceFound', (device) => {
+    console.log('BLE found:', device.name, device.address, `${device.rssi} dBm`);
+  });
+  const unsubFailed = Ble.on('scanFailed', ({ code, reason }) => {
+    console.warn('BLE scan failed:', code, reason);
+  });
+  const unsubDone = Ble.on('scanFinished', () => {
+    console.log('BLE scan finished');
+  });
+
+  await Ble.startScan({ timeoutMs: 10_000 });
+
+  // Later, clean up listeners and connect to a discovered printer:
+  await Ble.stopScan();
+  unsubFound();
+  unsubFailed();
+  unsubDone();
+
+  const printer = await createBlePrinter('AA:BB:CC:DD:EE:FF', {
+    timeoutMs: 10_000,
+    mtu: 512, // auto-negotiates ATT MTU; chunk size automatically caps to (mtu - 3)
+    autoRetry: true, // retries once on transient Android GATT status 133
+    // Optional overrides when a printer uses non-standard GATT UUIDs:
+    // serviceUuid: '000018f0-0000-1000-8000-00805f9b34fb',
+    // writeCharacteristicUuid: '00002af1-0000-1000-8000-00805f9b34fb',
+    // notifyCharacteristicUuid: '00002af0-0000-1000-8000-00805f9b34fb',
+  });
+
+  try {
+    console.log('Negotiated ATT MTU:', Ble.getNegotiatedMtu());
+    const receipt = Escpos.receipt({ paper: 58 })
+      .text('BLE RECEIPT', { align: 'center', bold: true })
+      .cut();
+
+    await printer.print(receipt, { delayMs: 5 });
+  } catch (err) {
+    if (err instanceof EscposError) {
+      console.error(`[${err.code}] ${err.message}`);
+    }
+    throw err;
+  } finally {
+    await printer.disconnect();
+  }
+}
+```
+
+### BLE vs Bluetooth Classic Differences
+
+- **Naming:** BLE uses `startScan` / `stopScan` / `scanFinished` / `scanFailed` (matching Android `BluetoothLeScanner`), whereas Classic uses `startDiscovery` / `stopDiscovery` / `discoveryFinished`.
+- **No `unpair()` on `Ble`:** BLE thermal printers typically connect over GATT without requiring Android system bonding. If you need to remove a bonded Classic device, use `Bluetooth.unpair(address)`.
+- **Shared Bluetooth adapter helpers:** `Ble.requestEnable()` and `Ble.on('bluetoothStateChanged', ...)` delegate to the same Android Bluetooth adapter manager as `Bluetooth`, avoiding duplicate system receivers.
+- **Automatic GATT discovery & MTU sizing:** `BleConnection` discovers GATT services first, resolves well-known thermal printer UUIDs (`18F0`/`2AF1`, `FFF0`/`FFF2`, `49535343-...`, `E7810A71-...`, `AE30`) or falls back to the first writable characteristic, negotiates MTU, and awaits CCCD notification setup before returning. If a chunk write times out, the stalled GATT connection is closed immediately (fail-fast) so late callbacks cannot corrupt subsequent writes.
+- **Two-way `Ble.read(timeoutMs)` semantics:**
+  - Requires the printer to expose a `NOTIFY` or `INDICATE` characteristic (CCCD `0x2902` is enabled automatically during `connect()`).
+  - Returns an empty `Uint8Array` (`length === 0`) when no notification arrives within `timeoutMs`.
+  - Coalesces multi-notification responses arriving within 20 ms of each packet (up to 500 ms total).
+  - Shares the same single-threaded `ioExecutor` as `Ble.write()`, so an active `read()` waiting for `timeoutMs` serializes subsequent `write()` calls until it completes.
+
+---
+
 ## Custom `PrinterTransport`
 
-`createPrinter(transport)` is decoupled from Bluetooth. You can plug in **Wi-Fi/TCP (port 9100)**, **USB OTG**, **BLE**, or a **Jest mock** without changing your receipt code:
+`createPrinter(transport)` is decoupled from Bluetooth. You can plug in **Wi-Fi/TCP (port 9100)**, **USB OTG**, or a **Jest mock** without changing your receipt code:
 
 ```ts
 import {

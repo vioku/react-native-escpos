@@ -78,12 +78,12 @@ const printer = await createBluetoothPrinter(address, {
 
 ---
 
-## 6. `startDiscovery()` Finds No Devices on Android 10–11 (API 29–30)
+## 6. `Bluetooth.startDiscovery()` or `Ble.startScan()` Finds No Devices on Android 10–11 (API 29–30)
 
-**Cause:** On Android 10 and 11, the OS requires **Location Services (GPS)** to be turned ON in device settings in addition to granting `ACCESS_FINE_LOCATION`.
+**Cause:** On Android 10 and 11, the OS requires **Location Services (GPS)** to be turned ON in device settings in addition to granting `ACCESS_FINE_LOCATION` for both Classic Bluetooth discovery and BLE scanning.
 
 **Fix:**
-- Prompt users on Android 10–11 to enable Location in device settings before scanning.
+- Prompt users on Android 10–11 to enable Location in device settings before calling `Bluetooth.startDiscovery()` or `Ble.startScan()`.
 - On **Android 12+ (API 31+)**, Location is **not** required because this library declares `BLUETOOTH_SCAN` with `android:usesPermissionFlags="neverForLocation"`.
 
 ---
@@ -110,6 +110,24 @@ r.qr('https://github.com/vioku/react-native-escpos', {
 **Cause:** Raw alpha pixels `(0, 0, 0, 0)` become black when grayscale conversion ignores the alpha channel.
 
 **Fix:** This library defaults to `background: 'white'` to composite transparent PNGs onto white automatically. Make sure you have not overridden `background: 'black'`.
+
+---
+
+## 9. BLE Printer Fails to Connect (`No writable BLE characteristic found` or `status=133`)
+
+**Cause:** Some BLE thermal printers expose vendor-specific GATT UUIDs outside the common thermal printer profiles (`18F0`/`2AF1`, `FFF0`/`FFF2`, `49535343-...`, `E7810A71-...`, `AE30`), or Android's BLE stack returns a transient `GATT_ERROR (133)`.
+
+**Fix:**
+- Keep `autoRetry: true` (default) to automatically retry once on GATT status `133`.
+- Inspect your printer's GATT services (e.g. with nRF Connect) and pass explicit UUIDs:
+
+```ts
+const printer = await createBlePrinter(address, {
+  serviceUuid: '000018f0-0000-1000-8000-00805f9b34fb',
+  writeCharacteristicUuid: '00002af1-0000-1000-8000-00805f9b34fb',
+  mtu: 512,
+});
+```
 
 ---
 

@@ -73,13 +73,16 @@ No extra Expo config plugin is required for Android — Bluetooth permissions ar
 
 ## Android Permissions (API 24–36)
 
-The library's `AndroidManifest.xml` automatically merges all required Bluetooth permissions for API 24–36:
+The library's `AndroidManifest.xml` automatically merges all required Bluetooth permissions for API 24–36. Both **Bluetooth Classic (`Bluetooth.requestPermissions()`)** and **BLE (`Ble.requestPermissions()`)** share the exact same runtime permission helper and requirements:
 
-| Android Version | API Level | Runtime Permission Requested by `Bluetooth.requestPermissions()` |
+| Android Version | API Level | Runtime Permission Requested by `Bluetooth` / `Ble` |
 | --- | --- | --- |
-| Android 7 – 9 | 24 – 28 | `ACCESS_FINE_LOCATION` (for discovery; `BLUETOOTH` / `BLUETOOTH_ADMIN` are install-time normal permissions) |
-| Android 10 – 11 | 29 – 30 | `ACCESS_FINE_LOCATION` (Location Services must also be ON for discovery) |
+| Android 7 – 9 | 24 – 28 | `ACCESS_FINE_LOCATION` (for discovery / BLE scan; `BLUETOOTH` / `BLUETOOTH_ADMIN` are install-time normal permissions) |
+| Android 10 – 11 | 29 – 30 | `ACCESS_FINE_LOCATION` (Location Services must also be ON for discovery / BLE scan) |
 | Android 12+ | 31 – 36 | `BLUETOOTH_SCAN` (declared with `neverForLocation` — GPS not required) + `BLUETOOTH_CONNECT` |
+
+> [!TIP]
+> For BLE-only or dual-mode thermal printers, see [Bluetooth & Transports — BLE](./bluetooth-and-transport.md#bluetooth-low-energy-ble).
 
 Always check hardware support, request permissions, and ensure Bluetooth is enabled before scanning or connecting:
 

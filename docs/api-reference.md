@@ -10,9 +10,11 @@
 - `ReceiptBuilder` — Fluent receipt builder class
 - `RasterImage` — Pre-decoded, reusable 1-bit monochrome bitmap
 - `Bluetooth` — Android Bluetooth Classic (SPP) manager
+- `Ble` — Android Bluetooth Low Energy (GATT) manager
 - `Tsc` — TSPL / TSC label encoder
 - `createPrinter(transport, defaultWriteOptions?)` — Transport-agnostic `Printer` facade
 - `createBluetoothPrinter(address, options?)` — Bluetooth SPP `Printer` shorthand
+- `createBlePrinter(address, options?)` — BLE GATT `Printer` shorthand
 - `EscposError`, `toEscposError` — Structured error class & native error parser
 - `resolvePaper(paper?)`, `concatBytes(chunks)` — Utility helpers
 
@@ -21,6 +23,8 @@
 - `useBluetoothState()`
 - `useBluetoothScan()`
 - `usePrinter()`
+- `useBleScan()`
+- `useBlePrinter()`
 
 ---
 
@@ -167,6 +171,47 @@ const receipt = await Escpos.receipt({ paper: 58 })
 
 ---
 
+## `Ble`
+
+| Method | Signature |
+| --- | --- |
+| `isSupported` | `() => boolean` |
+| `isEnabled` | `() => Promise<boolean>` |
+| `requestEnable` | `() => Promise<boolean>` *(delegates to shared Android Bluetooth adapter)* |
+| `hasPermissions` | `() => boolean` |
+| `requestPermissions` | `() => Promise<boolean>` |
+| `startScan` | `(options?: BleScanOptions) => Promise<void>` |
+| `stopScan` | `() => Promise<void>` |
+| `connect` | `(address: string, options?: BleConnectOptions) => Promise<BleDevice>` |
+| `disconnect` | `() => Promise<void>` |
+| `getConnectedDevice` | `() => Promise<BleDevice \| null>` |
+| `getNegotiatedMtu` | `() => number` *(returns `23` when disconnected)* |
+| `write` | `(data: Uint8Array, options?: WriteOptions) => Promise<number>` |
+| `read` | `(timeoutMs?: number) => Promise<Uint8Array>` |
+| `transport` | `(address: string, options?: BleConnectOptions) => Promise<PrinterTransport>` |
+| `on` | `<E extends keyof BleEventMap>(event: E, listener) => () => void` *(throws `INVALID_ARGUMENT` on unknown event)* |
+
+### `BleDevice`
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `name` | `string` | Advertised BLE device name (may be empty) |
+| `address` | `string` | Bluetooth MAC address (`XX:XX:XX:XX:XX:XX`) |
+| `rssi` | `number` | Signal strength in dBm during scan (`0` when queried outside scan) |
+| `connected` | `boolean` | Whether this device is currently connected via BLE GATT |
+
+### `BleEventMap`
+
+- `deviceFound`: `BleDevice`
+- `scanFinished`: `void`
+- `scanFailed`: `{ code: number; reason: string }`
+- `connected`: `BleDevice`
+- `disconnected`: `{ address: string }`
+- `connectionFailed`: `{ address: string; reason: string }`
+- `bluetoothStateChanged`: `{ enabled: boolean }` *(delegates to shared Android Bluetooth adapter)*
+
+---
+
 ## `Printer`, `PrinterTransport` & Helpers
 
 ### `Printer`
@@ -187,13 +232,10 @@ Returned by `createPrinter(transport, defaultWriteOptions?)` and `createBluetoot
 | `disconnect` | `() => Promise<void>` | Yes |
 | `read` | `(timeoutMs?: number) => Promise<Uint8Array>` | No |
 
-### `BluetoothPrinterOptions`
+### `BluetoothPrinterOptions` & `BlePrinterOptions`
 
-Extends `ConnectOptions` with:
-
-| Property | Type | Description |
-| --- | --- | --- |
-| `write` | `WriteOptions` | Default chunking options applied to `printer.print()` |
+- `BluetoothPrinterOptions` extends `ConnectOptions` with `write?: WriteOptions`.
+- `BlePrinterOptions` extends `BleConnectOptions` with `write?: WriteOptions`.
 
 ### `RasterImage`
 
@@ -223,6 +265,8 @@ Pre-decoded, 1-bit monochrome bitmap returned by `Escpos.prepareImage()` and `Es
 | `useBluetoothState()` | `{ supported: boolean; enabled: boolean; loading: boolean; refresh(): Promise<void>; requestEnable(): Promise<boolean>; requestPermissions(): Promise<boolean> }` (`BluetoothStateResult`) |
 | `useBluetoothScan()` | `{ devices: PrinterDevice[]; pairedDevices: PrinterDevice[]; scanning: boolean; error: EscposError \| null; startScan(): Promise<void>; stopScan(): Promise<void>; refreshPaired(): Promise<void> }` (`BluetoothScanResult`) |
 | `usePrinter()` | `{ device: PrinterDevice \| null; connected: boolean; connecting: boolean; printing: boolean; error: EscposError \| null; connect(address, options?): Promise<void>; disconnect(): Promise<void>; print(data, options?): Promise<number> }` (`PrinterHookResult`) |
+| `useBleScan()` | `{ devices: BleDevice[]; scanning: boolean; error: EscposError \| null; startScan(options?): Promise<void>; stopScan(): Promise<void> }` (`BleScanResult`) |
+| `useBlePrinter()` | `{ device: BleDevice \| null; connected: boolean; connecting: boolean; printing: boolean; error: EscposError \| null; connect(address, options?): Promise<void>; disconnect(): Promise<void>; print(data, options?): Promise<number> }` (`BlePrinterHookResult`) |
 
 ---
 
@@ -363,14 +407,22 @@ Pre-decoded, 1-bit monochrome bitmap returned by `Escpos.prepareImage()` and `Es
 | `DrawerOptions` | `offMs` | `0–510` (ms, 2ms steps) | `200` |
 | `StatusRequest` | *(arg)* | `'printer' \| 'offline' \| 'error' \| 'paperRoll'` | `'paperRoll'` |
 
-### `ConnectOptions` & `WriteOptions`
+### `ConnectOptions`, `BleScanOptions`, `BleConnectOptions` & `WriteOptions`
 
 | Interface | Option | Allowed Values | Default |
 | --- | --- | --- | --- |
-| `ConnectOptions` | `timeoutMs` | `number > 0` (ms) | `10_000` |
+| `ConnectOptions` | `timeoutMs` | `number >= 0` (ms, `0` uses default) | `10_000` |
 | `ConnectOptions` | `insecure` | `boolean` | `false` |
 | `ConnectOptions` | `autoRetry` | `boolean` | `true` (fallback secure ↔ insecure on failure; stops immediately on timeout) |
-| `WriteOptions` | `chunkSize` | `number > 0` (bytes) | `512` |
+| `BleScanOptions` | `timeoutMs` | `number >= 0` (ms, `0` = until `stopScan()`) | `10_000` |
+| `BleScanOptions` | `serviceUuids` | `string[]` (UUID strings) | `[]` (scan all nearby BLE devices) |
+| `BleConnectOptions` | `timeoutMs` | `number >= 0` (ms, `0` uses default) | `10_000` |
+| `BleConnectOptions` | `serviceUuid` | `string` (UUID) | auto-discover |
+| `BleConnectOptions` | `writeCharacteristicUuid` | `string` (UUID) | auto-discover |
+| `BleConnectOptions` | `notifyCharacteristicUuid` | `string` (UUID) | auto-discover |
+| `BleConnectOptions` | `mtu` | `number >= 0` (`0` skips negotiation, clamped `23–517`) | `512` |
+| `BleConnectOptions` | `autoRetry` | `boolean` | `true` (retries once on Android GATT status 133) |
+| `WriteOptions` | `chunkSize` | `number >= 0` (bytes) | `512` (SPP) / `0` auto `mtu - 3` (BLE) |
 | `WriteOptions` | `delayMs` | `number >= 0` (ms) | `0` |
 
 ### `LabelSpec` (TSC)
@@ -423,14 +475,14 @@ try {
 | Code | Meaning |
 | --- | --- |
 | `UNSUPPORTED_PLATFORM` | Called on a non-Android platform |
-| `BLUETOOTH_UNSUPPORTED` | Device has no Bluetooth adapter |
+| `BLUETOOTH_UNSUPPORTED` | Device has no Bluetooth adapter or lacks Bluetooth LE hardware support |
 | `BLUETOOTH_DISABLED` | Bluetooth is turned off |
 | `PERMISSION_DENIED` | Required Android Bluetooth/Location permission not granted |
 | `DEVICE_NOT_FOUND` | Target Bluetooth device not found |
-| `CONNECTION_TIMEOUT` | SPP socket connect exceeded `timeoutMs` |
-| `CONNECTION_FAILED` | SPP socket connect failed |
-| `DISCONNECTED` | Printer is not connected or connection was lost |
-| `WRITE_FAILED` | Writing bytes to socket failed |
+| `CONNECTION_TIMEOUT` | Bluetooth (SPP socket or BLE GATT connect / service discovery) exceeded `timeoutMs` |
+| `CONNECTION_FAILED` | Bluetooth (SPP socket or BLE GATT) connection or characteristic discovery failed |
+| `DISCONNECTED` | Printer is not connected, connection was lost, or manager shut down |
+| `WRITE_FAILED` | Writing bytes to SPP socket or BLE GATT characteristic failed or timed out |
 | `INVALID_IMAGE` | Corrupt, empty, or unsupported image data |
 | `UNSUPPORTED_ENCODING` | Unknown character encoding name/code |
 | `INVALID_ARGUMENT` | Parameter out of valid range |

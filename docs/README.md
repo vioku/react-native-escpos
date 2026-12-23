@@ -12,8 +12,8 @@ Complete documentation for `@vioku/react-native-escpos`, organized from initial 
 
 ## Core Concepts
 
-- **[Bluetooth & Transports](./bluetooth-and-transport.md)** — Connection lifecycle, scanning & paired devices, reliable SPP options, chunked writes, events, two-way `read()` status queries, and custom `PrinterTransport` adapters.
-- **[React Hooks](./react-hooks.md)** — Using `@vioku/react-native-escpos/react` (`useBluetoothState`, `useBluetoothScan`, `usePrinter`) with automatic listener cleanup.
+- **[Bluetooth & Transports](./bluetooth-and-transport.md)** — Bluetooth Classic (SPP) and BLE (GATT) connection lifecycle, scanning, MTU/chunked writes, events, two-way `read()` status queries, and custom `PrinterTransport` adapters.
+- **[React Hooks](./react-hooks.md)** — Using `@vioku/react-native-escpos/react` (`useBluetoothState`, `useBluetoothScan`, `usePrinter`, `useBleScan`, `useBlePrinter`) with automatic listener cleanup.
 
 ## Printing Guides
 
@@ -44,7 +44,8 @@ Your React Native App (TypeScript)
  │    ├── TscEncoder    (C++ Nitro) ──► Rust libescpos_ffi.so
  │    └── TextRenderer  (Kotlin)    ──► Android StaticLayout (Unicode/RTL/Emoji)
  └── Printer / PrinterTransport
-      └── BluetoothManager (Kotlin) ──► Android Bluetooth SPP (API 24–36)
+      ├── BluetoothManager (Kotlin) ──► Android Bluetooth Classic SPP (API 24–36)
+      └── BleManager       (Kotlin) ──► Android BLE GATT (API 24–36)
 ```
 
 - **Encoding is decoupled from I/O:** `Escpos` and `Tsc` only produce `Uint8Array` byte payloads. They never touch sockets directly.
