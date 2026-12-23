@@ -48,9 +48,12 @@ jobs:
         working-directory: rust
         run: cargo test --workspace
 
-      - name: Verify prebuilt 16KB ELF alignment (arm64-v8a)
+      - name: Verify prebuilt 16KB ELF alignment & C ABI header sync (arm64-v8a)
         run: |
           readelf -lW android/src/main/jniLibs/arm64-v8a/libescpos_ffi.so | grep -E "LOAD.*0x4000"
+          for sym in $(nm -D --defined-only android/src/main/jniLibs/arm64-v8a/libescpos_ffi.so | awk '{print $3}'); do
+            grep -q "\b${sym}\b" rust/crates/escpos-ffi/include/escpos.h || { echo "Missing C header declaration for ${sym}"; exit 1; }
+          done
 
   lint:
     runs-on: ubuntu-latest

@@ -1,6 +1,7 @@
 *.pbxproj -text
 # specific for windows script files
 *.bat text eol=crlf
+yarn.lock text eol=lf
 
 # GitHub Linguist language statistics
 .yarn/** linguist-vendored
