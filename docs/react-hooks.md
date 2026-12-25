@@ -15,6 +15,10 @@ Optional React hooks are exported from the `@vioku/react-native-escpos/react` su
 | `usePrinter()` | `PrinterHookResult` | Manages active Classic SPP connection (`device`, `connected`, `connecting`, `printing`, `error`, `connect()`, `disconnect()`, `print()`). |
 | `useBleScan()` | `BleScanResult` | Tracks deduplicated BLE `devices` (with `rssi`), `scanning`, `error`; subscribes to `deviceFound`, `scanFinished`, & `scanFailed`; exposes `startScan(options?)`, `stopScan()`. |
 | `useBlePrinter()` | `BlePrinterHookResult` | Manages active BLE GATT connection (`device`, `connected`, `connecting`, `printing`, `error`, `connect(address, options?)`, `disconnect()`, `print()`). |
+| `useTcpScan()` | `TcpScanResult` | Tracks deduplicated LAN `devices` (mDNS + multi-port `/24` subnet), `scanning`, `error`; subscribes to `deviceFound`, `scanFinished`, & `scanFailed`; exposes `startScan(options?)`, `stopScan()`. |
+| `useTcpPrinter()` | `TcpPrinterHookResult` | Manages a single Wi-Fi / LAN TCP printer (`device`, `connected`, `connecting`, `printing`, `error`, `connect()`, `disconnect()`, `print()`, one-shot `send()`, `ping()`). For multi-printer workflows, use `Tcp` / `createTcpPrinter()` directly. |
+| `useUsbDevices(options?)` | `UsbDevicesResult` | Lists attached Android USB / OTG printers (`supported`, `devices`, `loading`, `error`, `refresh()`) and auto-refreshes on `deviceAttached` / `deviceDetached`. |
+| `useUsbPrinter()` | `UsbPrinterHookResult` | Manages a single USB / OTG printer (`device`, `connected`, `connecting`, `printing`, `error`, `connect(deviceId, options?)`, `disconnect()`, `print()`). Syncs existing connection on mount. |
 
 ## Example Screen
 
@@ -130,6 +134,37 @@ await bleScan.startScan({ timeoutMs: 10_000 });
 // Connect & print
 await blePrinter.connect(device.address, { timeoutMs: 10_000 });
 await blePrinter.print(receipt, { delayMs: 5 });
+```
+
+## Using Wi-Fi / TCP Hooks (`useTcpScan` & `useTcpPrinter`)
+
+No Bluetooth permissions are needed for LAN/Wi-Fi printing:
+
+```tsx
+import { useTcpPrinter, useTcpScan } from '@vioku/react-native-escpos/react';
+
+const tcpScan = useTcpScan();
+const tcpPrinter = useTcpPrinter();
+
+// Discover LAN printers across ports 9100–9102 (mDNS + /24 subnet)
+await tcpScan.startScan({ ports: [9100, 9101, 9102] });
+
+// One-shot print (connect -> write -> close; recommended for port 9100)
+await tcpPrinter.send('192.168.1.100', receipt, { port: 9100 });
+```
+
+## Using USB / OTG Hooks (`useUsbDevices` & `useUsbPrinter`)
+
+```tsx
+import { useUsbDevices, useUsbPrinter } from '@vioku/react-native-escpos/react';
+
+const usb = useUsbDevices(); // auto-refreshes on USB attach/detach
+const usbPrinter = useUsbPrinter();
+
+if (usb.devices[0]) {
+  await usbPrinter.connect(usb.devices[0].id); // auto-requests USB permission
+  await usbPrinter.print(receipt);
+}
 ```
 
 ---

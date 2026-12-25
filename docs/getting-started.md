@@ -82,7 +82,9 @@ The library's `AndroidManifest.xml` automatically merges all required Bluetooth 
 | Android 12+ | 31 – 36 | `BLUETOOTH_SCAN` (declared with `neverForLocation` — GPS not required) + `BLUETOOTH_CONNECT` |
 
 > [!TIP]
-> For BLE-only or dual-mode thermal printers, see [Bluetooth & Transports — BLE](./bluetooth-and-transport.md#bluetooth-low-energy-ble).
+> - **BLE:** See [Bluetooth & Transports — BLE](./bluetooth-and-transport.md#bluetooth-low-energy-ble).
+> - **Wi-Fi / LAN (TCP/IP):** No runtime permissions required (`INTERNET` and `ACCESS_NETWORK_STATE` are install-time normal permissions) — see [Wi-Fi and LAN (TCP/IP)](./bluetooth-and-transport.md#wi-fi-and-lan-tcpip).
+> - **USB / OTG:** Uses Android's per-device USB permission dialog automatically via `Usb.connect()` / `createUsbPrinter()` — see [USB Host and OTG](./bluetooth-and-transport.md#usb-host-and-otg).
 
 Always check hardware support, request permissions, and ensure Bluetooth is enabled before scanning or connecting:
 

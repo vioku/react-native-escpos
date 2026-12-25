@@ -131,6 +131,36 @@ const printer = await createBlePrinter(address, {
 
 ---
 
+## 10. Wi-Fi / TCP Printer Does Not Print Until `disconnect()` Is Called
+
+**Cause:** Many raw TCP port-9100 printers and print servers (such as PrtEasyServer or Windows raw print spoolers) buffer a print job until the client closes the TCP socket (TCP `FIN` / EOF).
+
+**Fix:** Use the native one-shot helper **`Tcp.send()`**, which connects, flushes, and immediately closes the socket on every job:
+
+```ts
+await Tcp.send('192.168.1.100', receipt, { port: 9100, timeoutMs: 5000 });
+```
+
+If you use `createTcpPrinter()`, make sure `await printer.disconnect()` runs in `finally` after printing.
+
+---
+
+## 11. USB Printer Not Listed or `bulkTransfer` Times Out
+
+**Cause:** Some vendor-specific USB printers do not advertise standard USB Printer Class (`0x07`), or large raster payloads exceed the default `5_000 ms` per-chunk `bulkTransfer` timeout.
+
+**Fix:**
+- Call `Usb.getDevices({ onlyPrinters: false })` to see all attached USB devices, and pass an explicit `interfaceIndex` if needed.
+- Increase `timeoutMs` (e.g. `15_000`) when printing large raster images over USB:
+
+```ts
+const printer = await createUsbPrinter(device.id, {
+  timeoutMs: 15_000,
+});
+```
+
+---
+
 ## FAQ
 
 - **Do app developers need Rust installed?**

@@ -11,10 +11,14 @@
 - `RasterImage` — Pre-decoded, reusable 1-bit monochrome bitmap
 - `Bluetooth` — Android Bluetooth Classic (SPP) manager
 - `Ble` — Android Bluetooth Low Energy (GATT) manager
+- `Tcp` — Android Wi-Fi / LAN (TCP/IP port 9100) multi-printer manager & LAN scanner
+- `Usb` — Android USB Host / OTG multi-printer manager & hot-plug monitor
 - `Tsc` — TSPL / TSC label encoder
 - `createPrinter(transport, defaultWriteOptions?)` — Transport-agnostic `Printer` facade
 - `createBluetoothPrinter(address, options?)` — Bluetooth SPP `Printer` shorthand
 - `createBlePrinter(address, options?)` — BLE GATT `Printer` shorthand
+- `createTcpPrinter(host, options?)` — Wi-Fi / LAN TCP `Printer` shorthand
+- `createUsbPrinter(deviceId, options?)` — USB Host / OTG `Printer` shorthand
 - `EscposError`, `toEscposError` — Structured error class & native error parser
 - `resolvePaper(paper?)`, `concatBytes(chunks)` — Utility helpers
 
@@ -25,6 +29,10 @@
 - `usePrinter()`
 - `useBleScan()`
 - `useBlePrinter()`
+- `useTcpScan()`
+- `useTcpPrinter()`
+- `useUsbDevices(options?)`
+- `useUsbPrinter()`
 
 ---
 
@@ -212,11 +220,91 @@ const receipt = await Escpos.receipt({ paper: 58 })
 
 ---
 
+## `Tcp`
+
+| Method | Signature |
+| --- | --- |
+| `isSupported` | `() => boolean` |
+| `connect` | `(host: string, options?: TcpConnectOptions) => Promise<TcpDevice>` |
+| `disconnect` | `(connectionId?: string) => Promise<void>` *(omitting `connectionId` closes all active TCP connections)* |
+| `getConnectedDevices` | `() => Promise<TcpDevice[]>` |
+| `ping` | `(host: string, options?: TcpConnectOptions) => Promise<boolean>` *(returns `false` on network `IOException`)* |
+| `write` | `(connectionId: string, data: Uint8Array, options?: WriteOptions) => Promise<number>` |
+| `send` | `(host: string, data: Uint8Array \| ReceiptBuilder, options?: TcpSendOptions) => Promise<number>` *(native one-shot socket outside the connection pool; returns total bytes written)* |
+| `read` | `(connectionId: string, timeoutMs?: number) => Promise<Uint8Array>` |
+| `startScan` | `(options?: TcpScanOptions) => Promise<void>` |
+| `stopScan` | `() => Promise<void>` |
+| `transport` | `(host: string, options?: TcpConnectOptions) => Promise<PrinterTransport>` *(lifecycle-guarded against stale reconnects)* |
+| `on` | `<E extends keyof TcpEventMap>(event: E, listener) => () => void` *(throws `INVALID_ARGUMENT` on unknown event)* |
+
+### `TcpDevice`
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | Canonical connection key (`${host}:${port}`, lowercase, bracketed IPv6) |
+| `host` | `string` | IP address or hostname |
+| `port` | `number` | TCP port (`1–65535`) |
+| `name` | `string` | Friendly service name from mDNS (empty for direct / subnet hits) |
+| `source` | `TcpDeviceSource` (`'direct' \| 'mdns' \| 'subnet'`) | How the device entry was obtained |
+| `connected` | `boolean` | Whether this connection is currently active |
+
+### `TcpEventMap`
+
+- `deviceFound`: `TcpDevice`
+- `scanFinished`: `void`
+- `scanFailed`: `{ code: number; reason: string }`
+- `connected`: `TcpDevice`
+- `disconnected`: `{ id: string; host: string; port: number }`
+- `connectionFailed`: `{ id: string; host: string; port: number; reason: string }`
+
+---
+
+## `Usb`
+
+| Method | Signature |
+| --- | --- |
+| `isSupported` | `() => boolean` |
+| `getDevices` | `(options?: UsbListOptions) => Promise<UsbDevice[]>` |
+| `hasPermission` | `(deviceId: string) => boolean` |
+| `requestPermission` | `(deviceId: string, timeoutMs?: number) => Promise<boolean>` |
+| `connect` | `(deviceId: string, options?: UsbConnectOptions) => Promise<UsbDevice>` |
+| `disconnect` | `(deviceId?: string) => Promise<void>` *(omitting `deviceId` closes all active USB connections)* |
+| `getConnectedDevices` | `() => Promise<UsbDevice[]>` |
+| `write` | `(deviceId: string, data: Uint8Array, options?: WriteOptions) => Promise<number>` |
+| `read` | `(deviceId: string, timeoutMs?: number) => Promise<Uint8Array>` |
+| `transport` | `(deviceId: string, options?: UsbConnectOptions) => Promise<PrinterTransport>` *(lifecycle-guarded against stale unplug/reconnect)* |
+| `on` | `<E extends keyof UsbEventMap>(event: E, listener) => () => void` *(throws `INVALID_ARGUMENT` on unknown event)* |
+
+### `UsbDevice`
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | Unique Android USB bus path (`device.deviceName`, e.g. `"/dev/bus/usb/001/002"`) |
+| `deviceId` | `number` | Ephemeral OS integer device ID for the current plug session |
+| `vendorId` | `number` | USB Vendor ID (VID) |
+| `productId` | `number` | USB Product ID (PID) |
+| `productName` | `string` | USB product name string (may be empty) |
+| `manufacturerName` | `string` | USB manufacturer name string (may be empty) |
+| `serialNumber` | `string` | USB serial number (populated only after permission is granted on Android 10+) |
+| `isPrinterClass` | `boolean` | `true` if device or any interface advertises USB Printer Class (`0x07`) |
+| `hasPermission` | `boolean` | Whether Android USB permission is currently granted |
+| `connected` | `boolean` | Whether this device is currently open and claimed |
+
+### `UsbEventMap`
+
+- `deviceAttached`: `UsbDevice`
+- `deviceDetached`: `{ id: string; vendorId: number; productId: number }`
+- `connected`: `UsbDevice`
+- `disconnected`: `{ id: string }`
+- `connectionFailed`: `{ id: string; reason: string }`
+
+---
+
 ## `Printer`, `PrinterTransport` & Helpers
 
 ### `Printer`
 
-Returned by `createPrinter(transport, defaultWriteOptions?)` and `createBluetoothPrinter(address, options?)`:
+Returned by `createPrinter()`, `createBluetoothPrinter()`, `createBlePrinter()`, `createTcpPrinter()`, and `createUsbPrinter()`:
 
 | Method | Signature | Description |
 | --- | --- | --- |
@@ -232,10 +320,13 @@ Returned by `createPrinter(transport, defaultWriteOptions?)` and `createBluetoot
 | `disconnect` | `() => Promise<void>` | Yes |
 | `read` | `(timeoutMs?: number) => Promise<Uint8Array>` | No |
 
-### `BluetoothPrinterOptions` & `BlePrinterOptions`
+### `BluetoothPrinterOptions`, `BlePrinterOptions`, `TcpPrinterOptions` & `UsbPrinterOptions`
 
 - `BluetoothPrinterOptions` extends `ConnectOptions` with `write?: WriteOptions`.
 - `BlePrinterOptions` extends `BleConnectOptions` with `write?: WriteOptions`.
+- `TcpPrinterOptions` extends `TcpConnectOptions` with `write?: WriteOptions`.
+- `TcpSendOptions` extends `TcpConnectOptions` with `write?: WriteOptions`.
+- `UsbPrinterOptions` extends `UsbConnectOptions` with `write?: WriteOptions`.
 
 ### `RasterImage`
 
@@ -267,12 +358,24 @@ Pre-decoded, 1-bit monochrome bitmap returned by `Escpos.prepareImage()` and `Es
 | `usePrinter()` | `{ device: PrinterDevice \| null; connected: boolean; connecting: boolean; printing: boolean; error: EscposError \| null; connect(address, options?): Promise<void>; disconnect(): Promise<void>; print(data, options?): Promise<number> }` (`PrinterHookResult`) |
 | `useBleScan()` | `{ devices: BleDevice[]; scanning: boolean; error: EscposError \| null; startScan(options?): Promise<void>; stopScan(): Promise<void> }` (`BleScanResult`) |
 | `useBlePrinter()` | `{ device: BleDevice \| null; connected: boolean; connecting: boolean; printing: boolean; error: EscposError \| null; connect(address, options?): Promise<void>; disconnect(): Promise<void>; print(data, options?): Promise<number> }` (`BlePrinterHookResult`) |
+| `useTcpScan()` | `{ devices: TcpDevice[]; scanning: boolean; error: EscposError \| null; startScan(options?): Promise<void>; stopScan(): Promise<void> }` (`TcpScanResult`) |
+| `useTcpPrinter()` | `{ device: TcpDevice \| null; connected: boolean; connecting: boolean; printing: boolean; error: EscposError \| null; connect(host, options?): Promise<void>; disconnect(): Promise<void>; print(data, options?): Promise<number>; send(host, data, options?): Promise<number>; ping(host, options?): Promise<boolean> }` (`TcpPrinterHookResult`) |
+| `useUsbDevices(options?)` | `{ supported: boolean; devices: UsbDevice[]; loading: boolean; error: EscposError \| null; refresh(): Promise<void> }` (`UsbDevicesResult`) |
+| `useUsbPrinter()` | `{ device: UsbDevice \| null; connected: boolean; connecting: boolean; printing: boolean; error: EscposError \| null; connect(deviceId, options?): Promise<void>; disconnect(): Promise<void>; print(data, options?): Promise<number> }` (`UsbPrinterHookResult`) |
 
 ---
 
 ## `Tsc`
 
 - `Tsc.label(spec: LabelSpec): Promise<Uint8Array>`
+
+### `LabelSpec`, `LabelPaper`, `LabelElement`, `TscRotation` & `TscBitmapMode`
+
+- `TscRotation`: `0 | 90 | 180 | 270`
+- `TscBitmapMode`: `'overwrite' | 'or' | 'xor'`
+- `LabelPaper`: `{ widthMm: number; heightMm: number; gapMm?: number; gapOffsetMm?: number }`
+- `LabelElement`: discriminated union of `'text' | 'qr' | 'barcode' | 'image' | 'box' | 'bar' | 'erase' | 'reverse'` elements (see [TSC Label Printing](./tsc-labels.md) for all element properties)
+- `LabelSpec`: `{ paper: LabelPaper; density?: number; speed?: number; direction?: 0 | 1; reference?: [number, number]; tear?: boolean; peel?: boolean; cutter?: boolean; sound?: [number, number]; copies?: number; encoding?: Encoding; elements: LabelElement[] }`
 
 ---
 
@@ -422,7 +525,24 @@ Pre-decoded, 1-bit monochrome bitmap returned by `Escpos.prepareImage()` and `Es
 | `BleConnectOptions` | `notifyCharacteristicUuid` | `string` (UUID) | auto-discover |
 | `BleConnectOptions` | `mtu` | `number >= 0` (`0` skips negotiation, clamped `23–517`) | `512` |
 | `BleConnectOptions` | `autoRetry` | `boolean` | `true` (retries once on Android GATT status 133) |
-| `WriteOptions` | `chunkSize` | `number >= 0` (bytes) | `512` (SPP) / `0` auto `mtu - 3` (BLE) |
+| `TcpConnectOptions` | `port` | `integer 1–65535` | `9100` |
+| `TcpConnectOptions` | `timeoutMs` | `number >= 0` (ms, `0` uses default) | `5_000` (covers DNS + TCP connect) |
+| `TcpConnectOptions` | `keepAlive` | `boolean` | `true` |
+| `TcpConnectOptions` | `noDelay` | `boolean` | `true` (`TCP_NODELAY`) |
+| `TcpScanOptions` | `port` | `integer 1–65535` | `9100` (ignored when `ports` is non-empty) |
+| `TcpScanOptions` | `ports` | `number[]` (each `1–65535`) | `[9100]` |
+| `TcpScanOptions` | `timeoutMs` | `number >= 0` (ms, `0` uses native default) | `max(5_000, ports.length * 3_500)` |
+| `TcpScanOptions` | `probeTimeoutMs` | `number >= 0` (ms, `0` uses default) | `300` |
+| `TcpScanOptions` | `useMdns` | `boolean` | `true` (`_pdl-datastream._tcp.`) |
+| `TcpScanOptions` | `useSubnetScan` | `boolean` | `true` (IPv4 `/24` LAN probe) |
+| `TcpScanOptions` | `subnetPrefix` | `string` (e.g. `'192.168.1'`) | auto-detect active Wi-Fi/Ethernet `/24` |
+| `UsbListOptions` | `onlyPrinters` | `boolean` | `true` (Printer Class `0x07` + non-excluded bulk OUT) |
+| `UsbConnectOptions` | `autoRequestPermission` | `boolean` | `true` |
+| `UsbConnectOptions` | `permissionTimeoutMs` | `number >= 0` (ms, `0` uses default) | `30_000` |
+| `UsbConnectOptions` | `timeoutMs` | `number >= 0` (ms, `0` uses default) | `5_000` (per-chunk `bulkTransfer` timeout) |
+| `UsbConnectOptions` | `interfaceIndex` | `integer >= -1` | `-1` (auto-discover Printer Class → bulk OUT) |
+| `UsbConnectOptions` | `forceClaim` | `boolean` | `true` |
+| `WriteOptions` | `chunkSize` | `number >= 0` (bytes) | `512` (SPP) / `0` auto `mtu - 3` (BLE) / `4096` (TCP, `0` = full) / `4096` (USB, `0` = 16 KB cap) |
 | `WriteOptions` | `delayMs` | `number >= 0` (ms) | `0` |
 
 ### `LabelSpec` (TSC)
@@ -477,12 +597,12 @@ try {
 | `UNSUPPORTED_PLATFORM` | Called on a non-Android platform |
 | `BLUETOOTH_UNSUPPORTED` | Device has no Bluetooth adapter or lacks Bluetooth LE hardware support |
 | `BLUETOOTH_DISABLED` | Bluetooth is turned off |
-| `PERMISSION_DENIED` | Required Android Bluetooth/Location permission not granted |
-| `DEVICE_NOT_FOUND` | Target Bluetooth device not found |
-| `CONNECTION_TIMEOUT` | Bluetooth (SPP socket or BLE GATT connect / service discovery) exceeded `timeoutMs` |
-| `CONNECTION_FAILED` | Bluetooth (SPP socket or BLE GATT) connection or characteristic discovery failed |
-| `DISCONNECTED` | Printer is not connected, connection was lost, or manager shut down |
-| `WRITE_FAILED` | Writing bytes to SPP socket or BLE GATT characteristic failed or timed out |
+| `PERMISSION_DENIED` | Required Android Bluetooth/Location, Internet, or USB device permission not granted |
+| `DEVICE_NOT_FOUND` | Target Bluetooth or USB device not found (or detached) |
+| `CONNECTION_TIMEOUT` | Transport connect (SPP socket, BLE GATT connect/discovery, or TCP DNS/connect) exceeded `timeoutMs` |
+| `CONNECTION_FAILED` | Transport connection (SPP, BLE GATT, TCP socket, or USB interface claim) failed |
+| `DISCONNECTED` | Printer is not connected, connection was lost, stale transport was closed, or manager shut down |
+| `WRITE_FAILED` | Writing bytes to SPP socket, BLE GATT characteristic, TCP socket, or USB bulk endpoint failed or timed out |
 | `INVALID_IMAGE` | Corrupt, empty, or unsupported image data |
 | `UNSUPPORTED_ENCODING` | Unknown character encoding name/code |
 | `INVALID_ARGUMENT` | Parameter out of valid range |

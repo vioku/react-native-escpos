@@ -10,14 +10,25 @@
 [![16kb](https://img.shields.io/badge/Android%2015%2B-16KB%20Page%20Aligned-0A7EA4)](./docs/getting-started.md)
 [![license](https://img.shields.io/github/license/vioku/react-native-escpos.svg)](./LICENSE)
 
-React Native thermal printer library for **ESC/POS receipts**, **TSC / TSPL labels**, and **Android Bluetooth Classic (SPP) & BLE (GATT)** — built on **React Native New Architecture (Nitro Modules)** with a **Rust encoding core**.
+React Native thermal printer library for **ESC/POS receipts**, **TSC / TSPL labels**, and **Android Bluetooth Classic (SPP), BLE (GATT), Wi-Fi / LAN (TCP/IP), & USB / OTG** — built on **React Native New Architecture (Nitro Modules)** with a **Rust encoding core**.
 
 </div>
 
-The Rust core (`escpos-core`) ships as prebuilt, 16KB page-aligned `.so` binaries for all four Android ABIs, so app developers do **not** need a Rust toolchain installed. Compatible with standard ESC/POS and TSPL/TSC 58mm and 80mm thermal printers over Bluetooth Classic (SPP) or Bluetooth Low Energy (BLE).
+The Rust core (`escpos-core`) ships as prebuilt, 16KB page-aligned `.so` binaries for all four Android ABIs, so app developers do **not** need a Rust toolchain installed. Compatible with standard ESC/POS and TSPL/TSC 58mm and 80mm thermal printers over Bluetooth Classic (SPP), Bluetooth Low Energy (BLE), Wi-Fi / LAN (raw TCP port 9100), or USB Host / OTG.
 
 > [!NOTE]
 > **Platform Support:** This library currently supports **Android (API 24–36)** only. iOS is not yet implemented (`ios: null` in `react-native.config.js`).
+
+---
+
+## Connection Support
+
+| Connection | Android | iOS |
+| --- | :---: | :---: |
+| Bluetooth Classic (SPP) | ✅ | — *(MFi only)* |
+| Bluetooth Low Energy (BLE) | ✅ | Soon |
+| Wi-Fi / LAN (TCP/IP) | ✅ | Soon |
+| USB Host / OTG | ✅ | — |
 
 ---
 
@@ -27,10 +38,10 @@ The Rust core (`escpos-core`) ships as prebuilt, 16KB page-aligned `.so` binarie
 - **Fluent Receipt Builder** — compose receipts with `.group()`, `.each()`, `.if()`, scoped style defaults, tables, QR codes, barcodes, and reusable templates.
 - **Native & Universal Multilingual Text** — supports printer ROM encodings (`cp437`, `cp850`, `cp1252`, `gbk`, `shift_jis`, `utf8`, `auto`) and `mode: 'raster'` via Android `StaticLayout` for Japanese, Chinese, Korean, Hindi, Thai, Arabic (RTL), and Emoji on printers without CJK/Unicode ROMs.
 - **Image Dithering & Caching** — `Escpos.prepareImage()` decodes PNG/JPEG once (`threshold`, `floyd-steinberg`, `atkinson`) with alpha-to-white compositing and vertical `GS v 0` raster banding.
-- **Android Bluetooth Classic (SPP) & BLE (GATT)** — handles API 24–36 runtime permissions (`neverForLocation` on Android 12+), connect timeouts, SPP secure/insecure RFCOMM fallback, BLE GATT auto-discovery + ATT MTU negotiation, serialized chunked writes, and two-way `read()`.
+- **All 4 Android Transports Built-In** — **Bluetooth Classic (SPP)** (API 24–36 permissions, secure/insecure fallback), **BLE (GATT)** (auto-discovery + ATT MTU negotiation), **Wi-Fi / LAN (TCP/IP)** (multi-printer concurrent sockets, native one-shot `Tcp.send()`, mDNS + multi-port `/24` LAN discovery), and **USB Host / OTG** (multi-printer USB Hub, API 24–36 USB permission dialog, hot-plug attach/detach, bulk transfer).
 - **TSC / TSPL Label Encoding** — declarative `Tsc.label()` builder for text, QR, barcodes, inverted-polarity `BITMAP` images, boxes, bars, erase, and reverse regions.
-- **Transport-Agnostic Facade** — decoupled `PrinterTransport` interface for unit testing or custom TCP/LAN and USB transports.
-- **Optional React Hooks** — `@vioku/react-native-escpos/react` (`useBluetoothState`, `useBluetoothScan`, `usePrinter`, `useBleScan`, `useBlePrinter`).
+- **Transport-Agnostic Facade** — decoupled `PrinterTransport` interface for unit testing or custom transport adapters.
+- **Optional React Hooks** — `@vioku/react-native-escpos/react` (`useBluetoothState`, `useBluetoothScan`, `usePrinter`, `useBleScan`, `useBlePrinter`, `useTcpScan`, `useTcpPrinter`, `useUsbDevices`, `useUsbPrinter`).
 
 ---
 
@@ -112,7 +123,7 @@ async function printSampleReceipt(macAddress: string): Promise<void> {
 }
 ```
 
-> Using a **BLE** thermal printer? Swap `createBluetoothPrinter()` for `createBlePrinter()` — see [Bluetooth & Transports — BLE](./docs/bluetooth-and-transport.md#bluetooth-low-energy-ble).
+> Using **BLE**, **Wi-Fi / LAN (TCP)**, or **USB / OTG**? Use `createBlePrinter()`, `Tcp.send('192.168.1.100', receipt)` / `createTcpPrinter()`, or `createUsbPrinter(device.id)` — see [Bluetooth & Transports](./docs/bluetooth-and-transport.md).
 
 ---
 
@@ -124,9 +135,9 @@ async function printSampleReceipt(macAddress: string): Promise<void> {
 | Getting Started | [**Getting Started**](./docs/getting-started.md) | Requirements, React Native CLI & Expo setup, Android permissions, and first print |
 | Printing Guides | [**Receipt Builder**](./docs/receipt-builder.md) | Text formatting, `.group()`, `.each()`, `.if()`, rows, tables, QR, barcodes, `.build()` vs `.buildSync()` |
 | Printing Guides | [**Multilingual & Images**](./docs/multilingual-and-images.md) | Native code pages, raster text (JP/CN/KR/HI/TH/AR), `prepareImage()`, dithering, and banding |
-| Core Concepts | [**Bluetooth & Transports**](./docs/bluetooth-and-transport.md) | Bluetooth Classic (SPP), BLE (GATT), lifecycle, chunked writes, events, `read()`, and custom transports |
+| Core Concepts | [**Bluetooth & Transports**](./docs/bluetooth-and-transport.md) | Bluetooth Classic (SPP), BLE (GATT), Wi-Fi / LAN (TCP/IP), USB / OTG, discovery, lifecycle, `read()`, and custom transports |
 | Printing Guides | [**TSC Labels**](./docs/tsc-labels.md) | Printing thermal sticker labels with `Tsc.label()` |
-| Hooks | [**React Hooks**](./docs/react-hooks.md) | `useBluetoothState`, `useBluetoothScan`, `usePrinter`, `useBleScan`, and `useBlePrinter` |
+| Hooks | [**React Hooks**](./docs/react-hooks.md) | `useBluetoothState`, `useBluetoothScan`, `usePrinter`, `useBleScan`, `useBlePrinter`, `useTcpScan`, `useTcpPrinter`, `useUsbDevices`, and `useUsbPrinter` |
 | API Reference | [**API Reference**](./docs/api-reference.md) | Complete exports, signatures, option tables, types, and `EscposErrorCode` reference |
 | Resources | [**Troubleshooting & FAQ**](./docs/troubleshooting.md) | Build issues, chunking, non-Latin scripts, pairing, Android 10–11 discovery, and QR fallback |
 
@@ -135,7 +146,7 @@ async function printSampleReceipt(macAddress: string): Promise<void> {
 ## Limitations
 
 - **Android only** — iOS is not implemented yet. Calling native APIs on non-Android platforms throws `EscposError('UNSUPPORTED_PLATFORM')`.
-- **Built-in transports are Bluetooth Classic (SPP / RFCOMM) and BLE (GATT)** — Wi-Fi/TCP (port 9100) and USB OTG are not built in yet, but can be added via the [`PrinterTransport`](./docs/bluetooth-and-transport.md#custom-printertransport) interface.
+- **Built-in transports cover Android Bluetooth Classic (SPP), BLE (GATT), Wi-Fi / LAN (TCP/IP port 9100), and USB Host / OTG** — custom transports or test mocks can also be plugged in via the [`PrinterTransport`](./docs/bluetooth-and-transport.md#custom-printertransport) interface.
 - **Native text encoding depends on printer firmware ROM** — use `mode: 'raster'` or `Escpos.rasterText()` for scripts not present in the printer's ROM.
 - **`Bluetooth.disable()` is not provided** — Android 13 (API 33+) removed silent Bluetooth toggling for third-party apps.
 

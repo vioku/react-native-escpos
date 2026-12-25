@@ -12,8 +12,8 @@ Complete documentation for `@vioku/react-native-escpos`, organized from initial 
 
 ## Core Concepts
 
-- **[Bluetooth & Transports](./bluetooth-and-transport.md)** — Bluetooth Classic (SPP) and BLE (GATT) connection lifecycle, scanning, MTU/chunked writes, events, two-way `read()` status queries, and custom `PrinterTransport` adapters.
-- **[React Hooks](./react-hooks.md)** — Using `@vioku/react-native-escpos/react` (`useBluetoothState`, `useBluetoothScan`, `usePrinter`, `useBleScan`, `useBlePrinter`) with automatic listener cleanup.
+- **[Bluetooth & Transports](./bluetooth-and-transport.md)** — Bluetooth Classic (SPP), BLE (GATT), Wi-Fi / LAN (TCP/IP), and USB / OTG connection lifecycle, LAN mDNS + multi-port discovery, one-shot `Tcp.send()`, USB hot-plug, MTU/chunked writes, events, two-way `read()`, and custom `PrinterTransport` adapters.
+- **[React Hooks](./react-hooks.md)** — Using `@vioku/react-native-escpos/react` (`useBluetoothState`, `useBluetoothScan`, `usePrinter`, `useBleScan`, `useBlePrinter`, `useTcpScan`, `useTcpPrinter`, `useUsbDevices`, `useUsbPrinter`) with automatic listener cleanup.
 
 ## Printing Guides
 
@@ -45,9 +45,11 @@ Your React Native App (TypeScript)
  │    └── TextRenderer  (Kotlin)    ──► Android StaticLayout (Unicode/RTL/Emoji)
  └── Printer / PrinterTransport
       ├── BluetoothManager (Kotlin) ──► Android Bluetooth Classic SPP (API 24–36)
-      └── BleManager       (Kotlin) ──► Android BLE GATT (API 24–36)
+      ├── BleManager       (Kotlin) ──► Android BLE GATT (API 24–36)
+      ├── TcpManager       (Kotlin) ──► Android Wi-Fi / LAN TCP/IP (Multi-Printer + mDNS/Subnet Scan)
+      └── UsbManager       (Kotlin) ──► Android USB Host / OTG (Multi-Printer + Bulk Transfer)
 ```
 
 - **Encoding is decoupled from I/O:** `Escpos` and `Tsc` only produce `Uint8Array` byte payloads. They never touch sockets directly.
-- **Transport layer:** `Printer` wraps any `PrinterTransport` (`Bluetooth.transport(...)` or a custom TCP/USB/mock implementation).
+- **Transport layer:** `Printer` wraps any `PrinterTransport` (`Bluetooth.transport(...)`, `Ble.transport(...)`, `Tcp.transport(...)`, `Usb.transport(...)`, or a custom mock/adapter).
 - **Structured errors:** Every native Rust, C++, and Kotlin failure is normalized into an `EscposError` with a stable `EscposErrorCode`.

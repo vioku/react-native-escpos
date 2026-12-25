@@ -238,9 +238,169 @@ async function scanAndPrintBle(): Promise<void> {
 
 ---
 
+## Wi-Fi and LAN (TCP/IP)
+
+For Ethernet or Wi-Fi thermal printers (raw TCP port `9100` / HP JetDirect / AppSocket) and print servers (such as PrtEasyServer or Windows raw spoolers), use the `Tcp` namespace and `createTcpPrinter()`. **No Android runtime permissions are required** (`INTERNET` and `ACCESS_NETWORK_STATE` are install-time normal permissions merged automatically).
+
+### One-Shot Printing (`Tcp.send`) — Recommended for Port 9100
+
+Many raw port-9100 printers and print servers buffer incoming bytes until the client closes the TCP socket (TCP `FIN` / EOF). `Tcp.send()` opens an ephemeral native socket outside the persistent connection pool, writes & flushes the payload with a bounded write watchdog, and closes the socket immediately:
+
+```ts
+import { Escpos, Tcp } from '@vioku/react-native-escpos';
+
+const receipt = Escpos.receipt({ paper: 80 })
+  .text('KITCHEN ORDER #42', { align: 'center', bold: true, size: [2, 2] })
+  .hr('=')
+  .row('Nasi Goreng x2', 'Pedas')
+  .cut();
+
+// Native one-shot: connect -> write -> close (EOF triggers immediate print)
+const bytesWritten = await Tcp.send('192.168.1.101', receipt, {
+  port: 9100,
+  timeoutMs: 5000,
+});
+```
+
+> [!NOTE]
+> `Tcp.send()` does **not** close or reuse any open persistent `Tcp.connect()` session. While multi-client print servers (like PrtEasyServer) accept concurrent sockets, many hardware LAN printers only accept **one** simultaneous TCP connection — close any persistent connection to the same `host:port` first (`await Tcp.disconnect('192.168.1.101:9100')`) before calling `Tcp.send()`.
+
+### Multi-Printer Persistent Connections (`createTcpPrinter` / `Tcp.connect`)
+
+Unlike Bluetooth Classic/BLE (single active device), `TcpManager` supports **multiple simultaneous network printers** keyed by canonical `host:port` (lowercase hostname, bracketed IPv6):
+
+```ts
+import { Escpos, Tcp, createTcpPrinter } from '@vioku/react-native-escpos';
+
+// Check printer availability before connecting (returns boolean; false on network IOException)
+const online = await Tcp.ping('192.168.1.100', { port: 9100, timeoutMs: 2000 });
+
+const [cashier, kitchen] = await Promise.all([
+  createTcpPrinter('192.168.1.100', { port: 9100, timeoutMs: 5000 }),
+  createTcpPrinter('192.168.1.101', { port: 9100, timeoutMs: 5000 }),
+]);
+
+try {
+  await Promise.all([
+    cashier.print(customerReceipt),
+    kitchen.print(kitchenTicket),
+  ]);
+} finally {
+  await Promise.allSettled([cashier.disconnect(), kitchen.disconnect()]);
+}
+```
+
+### LAN Printer Discovery (mDNS + Multi-Port `/24` Subnet Probe)
+
+`Tcp.startScan()` combines Android `NsdManager` mDNS discovery (`_pdl-datastream._tcp.`) with a bounded 32-thread `/24` IPv4 subnet port scanner. You can probe multiple ports at once (e.g. when a single print server exposes Cashier on `9100`, Kitchen on `9101`, and Bar on `9102`):
+
+```ts
+import { Tcp } from '@vioku/react-native-escpos';
+
+const unsubFound = Tcp.on('deviceFound', (dev) => {
+  console.log('LAN printer:', dev.name || dev.id, dev.source); // 'mdns' | 'subnet'
+});
+const unsubFailed = Tcp.on('scanFailed', ({ code, reason }) => {
+  console.warn('LAN scan issue:', code, reason);
+});
+const unsubDone = Tcp.on('scanFinished', () => {
+  console.log('LAN scan finished');
+});
+
+await Tcp.startScan({
+  ports: [9100, 9101, 9102], // or `port: 9100` for a single port
+  probeTimeoutMs: 300,
+  useMdns: true,
+  useSubnetScan: true,
+  // subnetPrefix: '192.168.1', // optional manual override
+});
+
+// Later:
+await Tcp.stopScan();
+unsubFound();
+unsubFailed();
+unsubDone();
+```
+
+### Wi-Fi / TCP Notes & Caveats
+
+- **Multi-printer vs `useTcpPrinter()`:** The `Tcp` namespace and `createTcpPrinter()` support multiple simultaneous printers, whereas the React hook `useTcpPrinter()` manages a single connection per hook instance. Use `Tcp` / `createTcpPrinter()` directly (or mount multiple `useTcpPrinter()` instances) for multi-printer workflows.
+- **Subnet scan scope:** Auto-detected subnet probing scans IPv4 `/24` LAN networks (preferring active Wi-Fi/Ethernet via `ConnectivityManager` to avoid VPN interfaces). Direct `connect()`, `send()`, and `ping()` also accept IPv6 hosts (e.g. `Tcp.connect('::1', { port: 9100 })`, which produces the canonical connection `id` `'[::1]:9100'`).
+- **Potential false positives:** Subnet probing identifies any host accepting TCP connections on the scanned port(s); non-printer services listening on port `9100` may appear in results with `source: 'subnet'`.
+
+---
+
+## USB Host and OTG
+
+For wired USB thermal printers connected via a USB-C / Micro-USB OTG adapter or POS USB Hub, use the `Usb` namespace and `createUsbPrinter()`.
+
+### Listing, Requesting Permission & Printing Over USB
+
+```ts
+import { Escpos, Usb, createUsbPrinter } from '@vioku/react-native-escpos';
+
+async function printViaUsb(): Promise<void> {
+  if (!Usb.isSupported()) {
+    throw new Error('USB Host (OTG) is not supported on this device');
+  }
+
+  // Filters to USB Printer Class (0x07) & bulk-OUT printer candidates by default.
+  // Pass `{ onlyPrinters: false }` to inspect all attached USB devices.
+  const devices = await Usb.getDevices();
+  if (devices.length === 0) {
+    throw new Error('No USB printer attached');
+  }
+
+  // Automatically triggers Android's per-device USB permission dialog if needed.
+  const printer = await createUsbPrinter(devices[0]!.id, {
+    autoRequestPermission: true,
+    timeoutMs: 5000, // per-chunk bulkTransfer timeout (increase for large raster receipts)
+  });
+
+  try {
+    const receipt = Escpos.receipt({ paper: 80 })
+      .text('USB OTG RECEIPT', { align: 'center', bold: true, size: [2, 2] })
+      .hr('=')
+      .row('Kopi Susu x2', 'Rp 36.000')
+      .cut();
+
+    await printer.print(receipt);
+  } finally {
+    await printer.disconnect();
+  }
+}
+```
+
+### Hot-Plug Events & Multi-Printer USB Hubs
+
+`UsbManager` keys connections by Android's unique USB bus path (`device.id`, e.g. `"/dev/bus/usb/001/002"`), so multiple printers (even with identical `vendorId` / `productId`) on a USB Hub can print simultaneously:
+
+```ts
+import { Usb } from '@vioku/react-native-escpos';
+
+const unsubAttach = Usb.on('deviceAttached', (dev) => {
+  console.log('USB attached:', dev.productName || dev.id);
+});
+const unsubDetach = Usb.on('deviceDetached', ({ id, vendorId, productId }) => {
+  console.log('USB detached:', id, vendorId, productId);
+});
+
+// Later:
+unsubAttach();
+unsubDetach();
+```
+
+### USB Notes & Caveats
+
+- **Permission & `serialNumber`:** Android 10+ (API 29+) restricts reading `device.serialNumber` until USB permission is granted. `UsbDevice.serialNumber` is empty before permission and populated once granted.
+- **Per-chunk `timeoutMs`:** `UsbConnectOptions.timeoutMs` (default `5_000` ms) is the `bulkTransfer` timeout per chunk (fail-fast: a timed-out chunk closes the connection). Increase `timeoutMs` (e.g. `15_000`) when printing very long raster receipts or dense images to slow printers.
+- **Two-way `Usb.read(deviceId, timeoutMs)`:** Reads over the printer's bulk IN endpoint with 20 ms coalescing (max 500 ms). Returns an empty `Uint8Array` for write-only printers (no bulk IN endpoint) or when no response arrives within `timeoutMs`.
+
+---
+
 ## Custom `PrinterTransport`
 
-`createPrinter(transport)` is decoupled from Bluetooth. You can plug in **Wi-Fi/TCP (port 9100)**, **USB OTG**, or a **Jest mock** without changing your receipt code:
+`createPrinter(transport)` is decoupled from all built-in transports. You can plug in a **custom adapter** or a **Jest mock** without changing your receipt code:
 
 ```ts
 import {

@@ -4,7 +4,8 @@ Android example app for testing `@vioku/react-native-escpos` on real devices and
 
 ## Features Demonstrated
 
-- **Classic (SPP) & BLE (GATT)** mode switcher (`useBluetoothState`, `useBluetoothScan`, `usePrinter`, `useBleScan`, `useBlePrinter`)
+- **Classic (SPP), BLE (GATT), Wi-Fi / TCP (9100), & USB / OTG** mode switcher (`useBluetoothState`, `useBluetoothScan`, `usePrinter`, `useBleScan`, `useBlePrinter`, `useTcpScan`, `useTcpPrinter`, `useUsbDevices`, `useUsbPrinter`)
+- LAN multi-port printer scanner (`9100` or `9100,9101,9102`), direct IP `Ping`, one-shot `Tcp.send()` printing, and USB OTG hot-plug listing with permission status
 - Runtime Android Bluetooth permission flow (API 24–36)
 - Demo POS receipt with `.group()`, `.each()`, `.if()`, and raster QR code
 - Multilingual print test (CP437, CP1252, and universal `mode: 'raster'` for Japanese, Chinese, Korean, Hindi, Thai, and Arabic RTL)
