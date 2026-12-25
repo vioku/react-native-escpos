@@ -7,6 +7,7 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import {
@@ -14,6 +15,8 @@ import {
   EscposError,
   type BleDevice,
   type PrinterDevice,
+  type TcpDevice,
+  type UsbDevice,
 } from '@vioku/react-native-escpos';
 import {
   useBlePrinter,
@@ -21,6 +24,10 @@ import {
   useBluetoothScan,
   useBluetoothState,
   usePrinter,
+  useTcpPrinter,
+  useTcpScan,
+  useUsbDevices,
+  useUsbPrinter,
 } from '@vioku/react-native-escpos/react';
 
 const DEMO_ORDER = {
@@ -46,19 +53,64 @@ function formatError(err: unknown): string {
 }
 
 export default function App() {
-  const [mode, setMode] = useState<'spp' | 'ble'>('spp');
+  const [mode, setMode] = useState<'spp' | 'ble' | 'tcp' | 'usb'>('spp');
+  const [tcpHost, setTcpHost] = useState<string>('192.168.1.100');
+  const [tcpPort, setTcpPort] = useState<string>('9100');
   const bt = useBluetoothState();
   const sppScan = useBluetoothScan();
   const sppPrinter = usePrinter();
   const bleScan = useBleScan();
   const blePrinter = useBlePrinter();
+  const tcpScan = useTcpScan();
+  const tcpPrinter = useTcpPrinter();
+  const usbDevices = useUsbDevices();
+  const usbPrinter = useUsbPrinter();
+  console.log(usbDevices, usbPrinter);
   const [statusMessage, setStatusMessage] = useState<string>('');
 
-  const activePrinter = mode === 'ble' ? blePrinter : sppPrinter;
-  const isScanning = mode === 'ble' ? bleScan.scanning : sppScan.scanning;
+  const activePrinter =
+    mode === 'ble'
+      ? blePrinter
+      : mode === 'tcp'
+        ? tcpPrinter
+        : mode === 'usb'
+          ? usbPrinter
+          : sppPrinter;
+  const isScanning =
+    mode === 'ble'
+      ? bleScan.scanning
+      : mode === 'tcp'
+        ? tcpScan.scanning
+        : mode === 'usb'
+          ? usbDevices.loading
+          : sppScan.scanning;
 
-  const handleInitBluetooth = useCallback(async () => {
+  const connectedLabel = activePrinter.connected
+    ? mode === 'tcp'
+      ? tcpPrinter.device?.name || tcpPrinter.device?.id
+      : mode === 'usb'
+        ? usbPrinter.device?.productName || usbPrinter.device?.id
+        : mode === 'ble'
+          ? blePrinter.device?.name || blePrinter.device?.address
+          : sppPrinter.device?.name || sppPrinter.device?.address
+    : null;
+
+  const handleInitScan = useCallback(async () => {
     try {
+      if (mode === 'usb') {
+        await usbDevices.refresh();
+        return;
+      }
+      if (mode === 'tcp') {
+        const parsedPorts = tcpPort
+          .split(',')
+          .map((p) => Number.parseInt(p.trim(), 10))
+          .filter((p) => Number.isInteger(p) && p >= 1 && p <= 65535);
+        await tcpScan.startScan({
+          ports: parsedPorts.length > 0 ? parsedPorts : [9100],
+        });
+        return;
+      }
       const granted = await bt.requestPermissions();
       if (!granted) {
         Alert.alert('Permission', 'Bluetooth permission is required.');
@@ -77,9 +129,9 @@ export default function App() {
         await sppScan.startScan();
       }
     } catch (err) {
-      Alert.alert('Bluetooth Error', formatError(err));
+      Alert.alert('Scan Error', formatError(err));
     }
-  }, [bt, mode, bleScan, sppScan]);
+  }, [bt, mode, bleScan, sppScan, tcpScan, tcpPort, usbDevices]);
 
   const handleConnect = useCallback(
     async (device: PrinterDevice | BleDevice) => {
@@ -99,6 +151,60 @@ export default function App() {
       }
     },
     [mode, bleScan, blePrinter, sppScan, sppPrinter]
+  );
+
+  const handleConnectTcp = useCallback(
+    async (host: string, port: number) => {
+      try {
+        await tcpScan.stopScan();
+        await tcpPrinter.connect(host, { port, timeoutMs: 5000 });
+        setStatusMessage(`Connected (TCP) to ${host}:${port}`);
+      } catch (err) {
+        Alert.alert('TCP Connect Failed', formatError(err));
+      }
+    },
+    [tcpScan, tcpPrinter]
+  );
+
+  const handlePingTcp = useCallback(async () => {
+    try {
+      const port = Number.parseInt(tcpPort, 10) || 9100;
+      const reachable = await tcpPrinter.ping(tcpHost, {
+        port,
+        timeoutMs: 3000,
+      });
+      setStatusMessage(
+        reachable
+          ? `Ping OK: ${tcpHost}:${port} is reachable`
+          : `Ping failed: ${tcpHost}:${port} is unreachable`
+      );
+    } catch (err) {
+      Alert.alert('TCP Ping Error', formatError(err));
+    }
+  }, [tcpHost, tcpPort, tcpPrinter]);
+
+  const handleConnectTcpDevice = useCallback(
+    async (dev: TcpDevice) => {
+      setTcpHost(dev.host);
+      setTcpPort(String(dev.port));
+      await handleConnectTcp(dev.host, dev.port);
+    },
+    [handleConnectTcp]
+  );
+
+  const handleConnectUsbDevice = useCallback(
+    async (dev: UsbDevice) => {
+      try {
+        await usbPrinter.connect(dev.id, {
+          autoRequestPermission: true,
+          timeoutMs: 5000,
+        });
+        setStatusMessage(`Connected (USB) to ${dev.productName || dev.id}`);
+      } catch (err) {
+        Alert.alert('USB Connect Failed', formatError(err));
+      }
+    },
+    [usbPrinter]
   );
 
   const handlePrintDemo = useCallback(async () => {
@@ -128,17 +234,24 @@ export default function App() {
         })
         .cut({ mode: 'partial', feedLines: 3 });
 
-      const written = await activePrinter.print(
-        receipt,
-        mode === 'ble' ? { delayMs: 5 } : { chunkSize: 512, delayMs: 10 }
-      );
+      const written =
+        mode === 'tcp'
+          ? await tcpPrinter.send(tcpPrinter.device?.host || tcpHost, receipt, {
+              port:
+                tcpPrinter.device?.port || Number.parseInt(tcpPort, 10) || 9100,
+              timeoutMs: 5000,
+            })
+          : await activePrinter.print(
+              receipt,
+              mode === 'ble' ? { delayMs: 5 } : { chunkSize: 512, delayMs: 10 }
+            );
       setStatusMessage(
         `Printed demo receipt via ${mode.toUpperCase()} (${written} bytes)`
       );
     } catch (err) {
       Alert.alert('Print Failed', formatError(err));
     }
-  }, [activePrinter, mode]);
+  }, [activePrinter, mode, tcpPrinter, tcpHost, tcpPort]);
 
   const handlePrintMultilingual = useCallback(async () => {
     try {
@@ -197,17 +310,24 @@ export default function App() {
         .hr('=')
         .cut({ mode: 'partial', feedLines: 3 });
 
-      const written = await activePrinter.print(
-        receipt,
-        mode === 'ble' ? { delayMs: 5 } : { chunkSize: 512, delayMs: 15 }
-      );
+      const written =
+        mode === 'tcp'
+          ? await tcpPrinter.send(tcpPrinter.device?.host || tcpHost, receipt, {
+              port:
+                tcpPrinter.device?.port || Number.parseInt(tcpPort, 10) || 9100,
+              timeoutMs: 5000,
+            })
+          : await activePrinter.print(
+              receipt,
+              mode === 'ble' ? { delayMs: 5 } : { chunkSize: 512, delayMs: 15 }
+            );
       setStatusMessage(
         `Printed multilingual test via ${mode.toUpperCase()} (${written} bytes)`
       );
     } catch (err) {
       Alert.alert('Print Failed', formatError(err));
     }
-  }, [activePrinter, mode]);
+  }, [activePrinter, mode, tcpPrinter, tcpHost, tcpPort]);
 
   return (
     <View style={styles.screen}>
@@ -247,7 +367,7 @@ export default function App() {
                 ]}
               >
                 {activePrinter.connected
-                  ? `Connected (${mode.toUpperCase()}): ${activePrinter.device?.name || activePrinter.device?.address}`
+                  ? `Connected (${mode.toUpperCase()}): ${connectedLabel}`
                   : 'Disconnected'}
               </Text>
             </View>
@@ -279,6 +399,32 @@ export default function App() {
                 BLE (GATT)
               </Text>
             </Pressable>
+            <Pressable
+              style={[styles.modeButton, mode === 'tcp' && styles.modeActive]}
+              onPress={() => setMode('tcp')}
+            >
+              <Text
+                style={[
+                  styles.modeText,
+                  mode === 'tcp' && styles.modeTextActive,
+                ]}
+              >
+                Wi-Fi
+              </Text>
+            </Pressable>
+            <Pressable
+              style={[styles.modeButton, mode === 'usb' && styles.modeActive]}
+              onPress={() => setMode('usb')}
+            >
+              <Text
+                style={[
+                  styles.modeText,
+                  mode === 'usb' && styles.modeTextActive,
+                ]}
+              >
+                USB
+              </Text>
+            </Pressable>
           </View>
           {statusMessage ? (
             <Text style={styles.status}>{statusMessage}</Text>
@@ -286,13 +432,17 @@ export default function App() {
         </View>
 
         <View style={styles.actions}>
-          <Pressable style={styles.button} onPress={handleInitBluetooth}>
+          <Pressable style={styles.button} onPress={handleInitScan}>
             <Text style={styles.buttonText}>
               {isScanning
                 ? 'Scanning...'
                 : mode === 'ble'
                   ? 'Scan BLE Printers'
-                  : 'Scan SPP Printers'}
+                  : mode === 'tcp'
+                    ? 'Scan LAN Printers'
+                    : mode === 'usb'
+                      ? 'Refresh USB Printers'
+                      : 'Scan SPP Printers'}
             </Text>
           </Pressable>
 
@@ -380,7 +530,7 @@ export default function App() {
               </Pressable>
             ))}
           </>
-        ) : (
+        ) : mode === 'ble' ? (
           <>
             <Text style={styles.sectionTitle}>Discovered BLE Devices</Text>
             {bleScan.devices.length === 0 ? (
@@ -401,6 +551,103 @@ export default function App() {
                 </Text>
                 <Text style={styles.deviceAddr}>
                   {dev.address} · RSSI {dev.rssi} dBm
+                </Text>
+              </Pressable>
+            ))}
+          </>
+        ) : mode === 'tcp' ? (
+          <>
+            <Text style={styles.sectionTitle}>Direct Wi-Fi / LAN (TCP)</Text>
+            <View style={styles.tcpForm}>
+              <TextInput
+                style={[styles.input, styles.hostInput]}
+                value={tcpHost}
+                onChangeText={setTcpHost}
+                placeholder="Printer IP (e.g. 192.168.1.100)"
+                placeholderTextColor="#9CA3AF"
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <TextInput
+                style={[styles.input, styles.portInput]}
+                value={tcpPort}
+                onChangeText={setTcpPort}
+                placeholder="9100 or 9100,9101"
+                placeholderTextColor="#9CA3AF"
+              />
+            </View>
+            <View style={styles.modeRow}>
+              <Pressable
+                style={[styles.button, styles.flexButton]}
+                onPress={() => {
+                  handlePingTcp().catch(() => {});
+                }}
+              >
+                <Text style={styles.buttonText}>Ping</Text>
+              </Pressable>
+              <Pressable
+                style={[styles.button, styles.primaryButton, styles.flexButton]}
+                onPress={() => {
+                  const port = Number.parseInt(tcpPort, 10) || 9100;
+                  handleConnectTcp(tcpHost, port).catch(() => {});
+                }}
+              >
+                <Text style={styles.buttonText}>Connect IP</Text>
+              </Pressable>
+            </View>
+
+            <Text style={styles.sectionTitle}>Discovered LAN Printers</Text>
+            {tcpScan.devices.length === 0 ? (
+              <Text style={styles.emptyText}>
+                Tap &ldquo;Scan LAN Printers&rdquo; (mDNS + /24 subnet) or enter
+                an IP above.
+              </Text>
+            ) : null}
+            {tcpScan.devices.map((dev) => (
+              <Pressable
+                key={`tcp-${dev.id}`}
+                style={styles.deviceCard}
+                onPress={() => {
+                  handleConnectTcpDevice(dev).catch(() => {});
+                }}
+              >
+                <Text style={styles.deviceName}>
+                  {dev.name || 'LAN Thermal Printer'}
+                </Text>
+                <Text style={styles.deviceAddr}>
+                  {dev.id} · {dev.source.toUpperCase()}
+                </Text>
+              </Pressable>
+            ))}
+          </>
+        ) : (
+          <>
+            <Text style={styles.sectionTitle}>Attached USB / OTG Printers</Text>
+            {!usbDevices.supported ? (
+              <Text style={styles.emptyText}>
+                USB Host (OTG) is not supported on this Android device.
+              </Text>
+            ) : usbDevices.devices.length === 0 ? (
+              <Text style={styles.emptyText}>
+                Connect a USB printer via OTG cable and tap &ldquo;Refresh USB
+                Printers&rdquo;.
+              </Text>
+            ) : null}
+            {usbDevices.devices.map((dev) => (
+              <Pressable
+                key={`usb-${dev.id}`}
+                style={styles.deviceCard}
+                onPress={() => {
+                  handleConnectUsbDevice(dev).catch(() => {});
+                }}
+              >
+                <Text style={styles.deviceName}>
+                  {dev.productName || dev.manufacturerName || 'USB Printer'}
+                </Text>
+                <Text style={styles.deviceAddr}>
+                  VID:0x{dev.vendorId.toString(16).padStart(4, '0')} · PID:0x
+                  {dev.productId.toString(16).padStart(4, '0')} ·{' '}
+                  {dev.hasPermission ? 'Permitted' : 'Needs Permission'}
                 </Text>
               </Pressable>
             ))}
@@ -439,6 +686,29 @@ const styles = StyleSheet.create({
   },
   modeTextActive: {
     color: '#FFFFFF',
+  },
+  tcpForm: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  input: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: '#111827',
+  },
+  hostInput: {
+    flex: 3,
+  },
+  portInput: {
+    flex: 1,
+  },
+  flexButton: {
+    flex: 1,
   },
   container: {
     padding: 16,

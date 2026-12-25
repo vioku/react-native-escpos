@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+﻿import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Ble,
   type BleConnectOptions,
@@ -12,7 +12,20 @@ import {
 } from '../bluetooth';
 import { EscposError, toEscposError } from '../errors';
 import { ReceiptBuilder } from '../escpos/receipt';
+import {
+  Tcp,
+  type TcpConnectOptions,
+  type TcpDevice,
+  type TcpScanOptions,
+  type TcpSendOptions,
+} from '../tcp';
 import type { WriteOptions } from '../transport';
+import {
+  Usb,
+  type UsbConnectOptions,
+  type UsbDevice,
+  type UsbListOptions,
+} from '../usb';
 
 export interface BluetoothStateResult {
   supported: boolean;
@@ -413,6 +426,441 @@ export function useBlePrinter(): BlePrinterHookResult {
         const payload =
           data instanceof ReceiptBuilder ? await data.build() : data;
         return await Ble.write(payload, options);
+      } catch (err) {
+        const wrapped = toEscposError(err, 'WRITE_FAILED');
+        setError(wrapped);
+        throw wrapped;
+      } finally {
+        setPrinting(false);
+      }
+    },
+    []
+  );
+
+  return {
+    device,
+    connected: device !== null,
+    connecting,
+    printing,
+    error,
+    connect,
+    disconnect,
+    print,
+  };
+}
+
+export interface TcpScanResult {
+  devices: TcpDevice[];
+  scanning: boolean;
+  error: EscposError | null;
+  startScan: (options?: TcpScanOptions) => Promise<void>;
+  stopScan: () => Promise<void>;
+}
+
+/**
+ * Manages LAN thermal printer discovery (mDNS + `/24` subnet probe) with deduplicated results.
+ */
+export function useTcpScan(): TcpScanResult {
+  const [devices, setDevices] = useState<TcpDevice[]>([]);
+  const [scanning, setScanning] = useState(false);
+  const [error, setError] = useState<EscposError | null>(null);
+
+  useEffect(() => {
+    if (!Tcp.isSupported()) {
+      return;
+    }
+    const unsubFound = Tcp.on('deviceFound', (device) => {
+      setDevices((prev) => {
+        const idx = prev.findIndex((d) => d.id === device.id);
+        if (idx >= 0) {
+          const next = [...prev];
+          const existing = next[idx]!;
+          next[idx] = {
+            ...device,
+            name: device.name || existing.name,
+          };
+          return next;
+        }
+        return [...prev, device];
+      });
+    });
+    const unsubFinished = Tcp.on('scanFinished', () => {
+      setScanning(false);
+    });
+    const unsubFailed = Tcp.on('scanFailed', ({ code, reason }) => {
+      setError(new EscposError('INTERNAL_ERROR', `${reason} (code=${code})`));
+    });
+
+    return () => {
+      unsubFound();
+      unsubFinished();
+      unsubFailed();
+    };
+  }, []);
+
+  const startScan = useCallback(async (options?: TcpScanOptions) => {
+    try {
+      setError(null);
+      setDevices([]);
+      setScanning(true);
+      await Tcp.startScan(options);
+    } catch (err) {
+      setScanning(false);
+      setError(toEscposError(err));
+    }
+  }, []);
+
+  const stopScan = useCallback(async () => {
+    try {
+      await Tcp.stopScan();
+    } finally {
+      setScanning(false);
+    }
+  }, []);
+
+  return {
+    devices,
+    scanning,
+    error,
+    startScan,
+    stopScan,
+  };
+}
+
+export interface TcpPrinterHookResult {
+  device: TcpDevice | null;
+  connected: boolean;
+  connecting: boolean;
+  printing: boolean;
+  error: EscposError | null;
+  connect: (host: string, options?: TcpConnectOptions) => Promise<void>;
+  disconnect: () => Promise<void>;
+  print: (
+    data: Uint8Array | ReceiptBuilder,
+    options?: WriteOptions
+  ) => Promise<number>;
+  /** One-shot connect → write → disconnect (recommended for port-9100 printers/spoolers). */
+  send: (
+    host: string,
+    data: Uint8Array | ReceiptBuilder,
+    options?: TcpSendOptions
+  ) => Promise<number>;
+  ping: (host: string, options?: TcpConnectOptions) => Promise<boolean>;
+}
+
+/**
+ * Manages a single TCP/IP printer connection inside a React component.
+ * Scoped to the connected `device.id` so disconnecting another TCP printer does not affect this hook.
+ */
+export function useTcpPrinter(): TcpPrinterHookResult {
+  const [device, setDevice] = useState<TcpDevice | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const [printing, setPrinting] = useState(false);
+  const [error, setError] = useState<EscposError | null>(null);
+  const activeIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!Tcp.isSupported()) {
+      return;
+    }
+    const unsubDisc = Tcp.on('disconnected', ({ id }) => {
+      if (activeIdRef.current === id) {
+        activeIdRef.current = null;
+        setDevice(null);
+      }
+    });
+    return () => {
+      unsubDisc();
+    };
+  }, []);
+
+  const connect = useCallback(
+    async (host: string, options?: TcpConnectOptions) => {
+      setConnecting(true);
+      setError(null);
+      try {
+        const previousId = activeIdRef.current;
+        const connectedDev = await Tcp.connect(host, options);
+        if (previousId && previousId !== connectedDev.id) {
+          Tcp.disconnect(previousId).catch(() => {});
+        }
+        activeIdRef.current = connectedDev.id;
+        setDevice(connectedDev);
+      } catch (err) {
+        const wrapped = toEscposError(err, 'CONNECTION_FAILED');
+        setError(wrapped);
+        throw wrapped;
+      } finally {
+        setConnecting(false);
+      }
+    },
+    []
+  );
+
+  const disconnect = useCallback(async () => {
+    setError(null);
+    const id = activeIdRef.current;
+    if (!id) {
+      setDevice(null);
+      return;
+    }
+    try {
+      activeIdRef.current = null;
+      await Tcp.disconnect(id);
+      setDevice(null);
+    } catch (err) {
+      const wrapped = toEscposError(err);
+      setError(wrapped);
+      throw wrapped;
+    }
+  }, []);
+
+  const print = useCallback(
+    async (data: Uint8Array | ReceiptBuilder, options?: WriteOptions) => {
+      const id = activeIdRef.current;
+      if (!id) {
+        const err = new EscposError(
+          'DISCONNECTED',
+          'TCP printer is not connected'
+        );
+        setError(err);
+        throw err;
+      }
+      setPrinting(true);
+      setError(null);
+      try {
+        const payload =
+          data instanceof ReceiptBuilder ? await data.build() : data;
+        return await Tcp.write(id, payload, options);
+      } catch (err) {
+        const wrapped = toEscposError(err, 'WRITE_FAILED');
+        setError(wrapped);
+        throw wrapped;
+      } finally {
+        setPrinting(false);
+      }
+    },
+    []
+  );
+
+  const send = useCallback(
+    async (
+      host: string,
+      data: Uint8Array | ReceiptBuilder,
+      options?: TcpSendOptions
+    ) => {
+      setPrinting(true);
+      setError(null);
+      try {
+        return await Tcp.send(host, data, options);
+      } catch (err) {
+        const wrapped = toEscposError(err, 'WRITE_FAILED');
+        setError(wrapped);
+        throw wrapped;
+      } finally {
+        setPrinting(false);
+      }
+    },
+    []
+  );
+
+  const ping = useCallback(
+    async (host: string, options?: TcpConnectOptions) => {
+      try {
+        return await Tcp.ping(host, options);
+      } catch (err) {
+        const wrapped = toEscposError(err);
+        setError(wrapped);
+        throw wrapped;
+      }
+    },
+    []
+  );
+
+  return {
+    device,
+    connected: device !== null,
+    connecting,
+    printing,
+    error,
+    connect,
+    disconnect,
+    print,
+    send,
+    ping,
+  };
+}
+
+export interface UsbDevicesResult {
+  supported: boolean;
+  devices: UsbDevice[];
+  loading: boolean;
+  error: EscposError | null;
+  refresh: () => Promise<void>;
+}
+
+/**
+ * Lists attached Android USB Host / OTG printers and automatically refreshes on hot-plug events.
+ */
+export function useUsbDevices(options?: UsbListOptions): UsbDevicesResult {
+  const supported = Usb.isSupported();
+  const onlyPrinters = options?.onlyPrinters ?? true;
+  const [devices, setDevices] = useState<UsbDevice[]>([]);
+  const [loading, setLoading] = useState(supported);
+  const [error, setError] = useState<EscposError | null>(null);
+
+  const refresh = useCallback(async () => {
+    if (!supported) {
+      setDevices([]);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const list = await Usb.getDevices({ onlyPrinters });
+      setDevices(list);
+    } catch (err) {
+      setError(toEscposError(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [supported, onlyPrinters]);
+
+  useEffect(() => {
+    if (!supported) {
+      return;
+    }
+    refresh().catch(() => {});
+    const unsubAttach = Usb.on('deviceAttached', () => {
+      refresh().catch(() => {});
+    });
+    const unsubDetach = Usb.on('deviceDetached', () => {
+      refresh().catch(() => {});
+    });
+    return () => {
+      unsubAttach();
+      unsubDetach();
+    };
+  }, [supported, refresh]);
+
+  return {
+    supported,
+    devices,
+    loading,
+    error,
+    refresh,
+  };
+}
+
+export interface UsbPrinterHookResult {
+  device: UsbDevice | null;
+  connected: boolean;
+  connecting: boolean;
+  printing: boolean;
+  error: EscposError | null;
+  connect: (deviceId: string, options?: UsbConnectOptions) => Promise<void>;
+  disconnect: () => Promise<void>;
+  print: (
+    data: Uint8Array | ReceiptBuilder,
+    options?: WriteOptions
+  ) => Promise<number>;
+}
+
+/**
+ * Manages a single USB / OTG printer connection inside a React component.
+ * Scoped to the connected `device.id` so unplugging another USB printer does not affect this hook.
+ */
+export function useUsbPrinter(): UsbPrinterHookResult {
+  const [device, setDevice] = useState<UsbDevice | null>(null);
+  const [connecting, setConnecting] = useState(false);
+  const [printing, setPrinting] = useState(false);
+  const [error, setError] = useState<EscposError | null>(null);
+  const activeIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!Usb.isSupported()) {
+      return;
+    }
+    Usb.getConnectedDevices()
+      .then((list) => {
+        const first = list[0];
+        if (first && activeIdRef.current === null) {
+          activeIdRef.current = first.id;
+          setDevice(first);
+        }
+      })
+      .catch(() => {});
+
+    const unsubDisc = Usb.on('disconnected', ({ id }) => {
+      if (activeIdRef.current === id) {
+        activeIdRef.current = null;
+        setDevice(null);
+      }
+    });
+    return () => {
+      unsubDisc();
+    };
+  }, []);
+
+  const connect = useCallback(
+    async (deviceId: string, options?: UsbConnectOptions) => {
+      setConnecting(true);
+      setError(null);
+      try {
+        const previousId = activeIdRef.current;
+        const connectedDev = await Usb.connect(deviceId, options);
+        if (previousId && previousId !== connectedDev.id) {
+          Usb.disconnect(previousId).catch(() => {});
+        }
+        activeIdRef.current = connectedDev.id;
+        setDevice(connectedDev);
+      } catch (err) {
+        const wrapped = toEscposError(err, 'CONNECTION_FAILED');
+        setError(wrapped);
+        throw wrapped;
+      } finally {
+        setConnecting(false);
+      }
+    },
+    []
+  );
+
+  const disconnect = useCallback(async () => {
+    setError(null);
+    const id = activeIdRef.current;
+    if (!id) {
+      setDevice(null);
+      return;
+    }
+    try {
+      activeIdRef.current = null;
+      await Usb.disconnect(id);
+      setDevice(null);
+    } catch (err) {
+      const wrapped = toEscposError(err);
+      setError(wrapped);
+      throw wrapped;
+    }
+  }, []);
+
+  const print = useCallback(
+    async (data: Uint8Array | ReceiptBuilder, options?: WriteOptions) => {
+      const id = activeIdRef.current;
+      if (!id) {
+        const err = new EscposError(
+          'DISCONNECTED',
+          'USB printer is not connected'
+        );
+        setError(err);
+        throw err;
+      }
+      setPrinting(true);
+      setError(null);
+      try {
+        const payload =
+          data instanceof ReceiptBuilder ? await data.build() : data;
+        return await Usb.write(id, payload, options);
       } catch (err) {
         const wrapped = toEscposError(err, 'WRITE_FAILED');
         setError(wrapped);

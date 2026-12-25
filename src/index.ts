@@ -56,10 +56,24 @@ export {
   createBlePrinter,
   createBluetoothPrinter,
   createPrinter,
+  createTcpPrinter,
+  createUsbPrinter,
   type BlePrinterOptions,
   type BluetoothPrinterOptions,
   type Printer,
+  type TcpPrinterOptions,
+  type UsbPrinterOptions,
 } from './printer';
+
+export {
+  Tcp,
+  type TcpConnectOptions,
+  type TcpDevice,
+  type TcpDeviceSource,
+  type TcpEventMap,
+  type TcpScanOptions,
+  type TcpSendOptions,
+} from './tcp';
 
 export {
   concatBytes,
@@ -75,3 +89,11 @@ export {
   type TscBitmapMode,
   type TscRotation,
 } from './tsc';
+
+export {
+  Usb,
+  type UsbConnectOptions,
+  type UsbDevice,
+  type UsbEventMap,
+  type UsbListOptions,
+} from './usb';

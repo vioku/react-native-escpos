@@ -20,6 +20,18 @@
         "implementationClassName": "BluetoothManager"
       }
     },
+    "TcpManager": {
+      "android": {
+        "language": "kotlin",
+        "implementationClassName": "TcpManager"
+      }
+    },
+    "UsbManager": {
+      "android": {
+        "language": "kotlin",
+        "implementationClassName": "UsbManager"
+      }
+    },
     "EscposEncoder": {
       "android": {
         "language": "c++",

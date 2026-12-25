@@ -25,11 +25,18 @@
     tools:targetApi="s" />
   <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
+  <!-- Network permissions for TCP/IP (Wi-Fi / LAN) thermal printers (install-time normal permissions) -->
+  <uses-permission android:name="android.permission.INTERNET" />
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
   <!-- Do not block app installation on Android devices without Bluetooth / BLE hardware -->
   <uses-feature
     android:name="android.hardware.bluetooth"
     android:required="false" />
   <uses-feature
     android:name="android.hardware.bluetooth_le"
+    android:required="false" />
+  <uses-feature
+    android:name="android.hardware.usb.host"
     android:required="false" />
 </manifest>

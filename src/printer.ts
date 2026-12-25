@@ -1,7 +1,9 @@
 import { Ble, type BleConnectOptions } from './ble';
 import { Bluetooth, type ConnectOptions } from './bluetooth';
 import { ReceiptBuilder } from './escpos/receipt';
+import { Tcp, type TcpConnectOptions } from './tcp';
 import type { PrinterTransport, WriteOptions } from './transport';
+import { Usb, type UsbConnectOptions } from './usb';
 
 export interface Printer {
   /**
@@ -93,6 +95,47 @@ export async function createBlePrinter(
     notifyCharacteristicUuid: options?.notifyCharacteristicUuid,
     mtu: options?.mtu,
     autoRetry: options?.autoRetry,
+  });
+  return createPrinter(transport, options?.write);
+}
+
+export interface TcpPrinterOptions extends TcpConnectOptions {
+  write?: WriteOptions;
+}
+
+/**
+ * Shorthand helper: connects to `host` over TCP/IP (default port `9100`) and returns a `Printer` facade.
+ */
+export async function createTcpPrinter(
+  host: string,
+  options?: TcpPrinterOptions
+): Promise<Printer> {
+  const transport = await Tcp.transport(host, {
+    port: options?.port,
+    timeoutMs: options?.timeoutMs,
+    keepAlive: options?.keepAlive,
+    noDelay: options?.noDelay,
+  });
+  return createPrinter(transport, options?.write);
+}
+
+export interface UsbPrinterOptions extends UsbConnectOptions {
+  write?: WriteOptions;
+}
+
+/**
+ * Shorthand helper: connects to `deviceId` over Android USB Host / OTG and returns a `Printer` facade.
+ */
+export async function createUsbPrinter(
+  deviceId: string,
+  options?: UsbPrinterOptions
+): Promise<Printer> {
+  const transport = await Usb.transport(deviceId, {
+    autoRequestPermission: options?.autoRequestPermission,
+    permissionTimeoutMs: options?.permissionTimeoutMs,
+    timeoutMs: options?.timeoutMs,
+    interfaceIndex: options?.interfaceIndex,
+    forceClaim: options?.forceClaim,
   });
   return createPrinter(transport, options?.write);
 }
