@@ -40,9 +40,9 @@ Complete documentation for `@vioku/react-native-escpos`, organized from initial 
 Your React Native App (TypeScript)
  ├── @vioku/react-native-escpos/react  (Optional React Hooks)
  ├── Escpos / ReceiptBuilder / Tsc     (Typed JS API & Fluent Builder)
- │    ├── EscposEncoder (C++ Nitro) ──► Rust libescpos_ffi.so (Prebuilt 4 ABIs)
- │    ├── TscEncoder    (C++ Nitro) ──► Rust libescpos_ffi.so
- │    └── TextRenderer  (Kotlin)    ──► Android StaticLayout (Unicode/RTL/Emoji)
+ │    ├── EscposEncoder (Shared C++) ──► Rust libescpos_ffi.so (Android) / EscposFfi.xcframework (iOS)
+ │    ├── TscEncoder    (Shared C++) ──► Rust libescpos_ffi.so (Android) / EscposFfi.xcframework (iOS)
+ │    └── TextRenderer  (Kotlin/Swift)─► Android StaticLayout / iOS CoreText (Unicode/RTL/Color Emoji)
  └── Printer / PrinterTransport
       ├── BluetoothManager (Kotlin) ──► Android Bluetooth Classic SPP (API 24–36)
       ├── BleManager       (Kotlin) ──► Android BLE GATT (API 24–36)
@@ -50,6 +50,6 @@ Your React Native App (TypeScript)
       └── UsbManager       (Kotlin) ──► Android USB Host / OTG (Multi-Printer + Bulk Transfer)
 ```
 
-- **Encoding is decoupled from I/O:** `Escpos` and `Tsc` only produce `Uint8Array` byte payloads. They never touch sockets directly.
+- **Encoding is decoupled from I/O:** `Escpos` and `Tsc` only produce `Uint8Array` byte payloads on both Android and iOS. They never touch sockets directly.
 - **Transport layer:** `Printer` wraps any `PrinterTransport` (`Bluetooth.transport(...)`, `Ble.transport(...)`, `Tcp.transport(...)`, `Usb.transport(...)`, or a custom mock/adapter).
-- **Structured errors:** Every native Rust, C++, and Kotlin failure is normalized into an `EscposError` with a stable `EscposErrorCode`.
+- **Structured errors:** Every native Rust, C++, Kotlin, and Swift failure is normalized into an `EscposError` with a stable `EscposErrorCode`.

@@ -6,7 +6,9 @@
 
 ## Requirements
 
-- **Platform:** Android only — API 24 (Android 7.0) through API 36 (Android 16). iOS is not implemented yet.
+- **Platform:**
+  - **Android:** API 24 (Android 7.0) through API 36 (Android 16) — full encoding engine + all 4 built-in transports (SPP, BLE, TCP, USB).
+  - **iOS:** iOS 15.1+ — full encoding engine (`Escpos`, `ReceiptBuilder`, `Tsc`, `prepareImage`, `prepareText`, `rasterText`) via prebuilt `EscposFfi.xcframework` + Swift CoreText; built-in BLE & TCP transports are planned next.
 - **React Native:** New Architecture enabled, with `react-native-nitro-modules` (`^0.37.2`) installed as a direct dependency in your app.
 - **16KB Page Size Ready:** Prebuilt `libescpos_ffi.so` binaries for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86` are 16KB (`0x4000`) aligned for Google Play Android 15+ compliance.
 - **No Rust toolchain required** for app developers.
@@ -42,7 +44,7 @@ bun run android
 ```
 
 > [!NOTE]
-> **iOS:** iOS is currently disabled (`ios: null` in `react-native.config.js`). Running `pod install` will safely skip this package.
+> **iOS:** Run `pod install` inside `ios/` (or `bundle exec pod install`) to autolink `ViokuReactNativeEscpos`, `EscposFfi.xcframework`, and `PrivacyInfo.xcprivacy`. All encoding APIs (`Escpos`, `ReceiptBuilder`, `Tsc`, `prepareImage`, `prepareText`, `rasterText`) work immediately on iOS 15.1+; built-in iOS BLE/TCP transports are coming in a subsequent release.
 
 ### Expo
 
@@ -167,6 +169,10 @@ Consumers never need this. If you are modifying the Rust crates in this reposito
 cd rust
 cargo ndk --platform 24 -t arm64-v8a -t armeabi-v7a -t x86_64 -t x86 \
   -o ../android/src/main/jniLibs build --package escpos-ffi --release
+
+# On macOS, rebuild the iOS XCFramework (arm64 device + arm64/x86_64 simulator)
+cd ..
+yarn build:rust:ios
 ```
 
 Or opt in via Gradle:

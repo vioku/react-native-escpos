@@ -405,9 +405,13 @@ Pre-decoded, 1-bit monochrome bitmap returned by `Escpos.prepareImage()` and `Es
 | `wrap` | `boolean \| number` | `false` | `true` wraps to `paper.charsPerLine`; number sets explicit column width |
 | `newline` | `boolean` | `true` | Append trailing `LF` (`0x0A`) |
 | `paper` | `PaperConfig` | `58` | Used when `wrap: true` |
-| `mode` *(ReceiptBuilder only)* | `'native' \| 'raster'` | `'native'` | `'raster'` renders via Android `StaticLayout` (any script/RTL/Emoji) |
+| `mode` *(ReceiptBuilder only)* | `'native' \| 'raster'` | `'native'` | `'raster'` renders via Android `StaticLayout` / iOS `CoreText` (any script/RTL/Color Emoji); native-only options (`size`, `rotate`, `font`, `encoding`, `codePageNumber`, `wrap`, `newline`, `underline: 'double'`) are rejected in explicit `mode: 'raster'` |
+| `width` *(ReceiptBuilder, raster)* | `8–2048` (dots) | `paper.dotsPerLine` | Raster text width in dots |
 | `fontSize` *(ReceiptBuilder, raster)* | `8–160` (px) | `24` | Font size in pixels |
 | `lineSpacing` *(ReceiptBuilder, raster)* | `0.8–3.0` | `1.15` | Line spacing multiplier |
+
+> [!NOTE]
+> **Sync vs Async Execution:** `text()`, `row()`, `table()`, `qr()`, `barcode()`, and `encodeRaster()` run synchronously in Rust via JSI so `ReceiptBuilder.buildSync()` stays synchronous. Keep very large tables or repeated `qr(..., { mode: 'raster' })` calls reasonable on low-end devices, and prefer pre-caching heavy images/multilingual blocks with async `prepareImage()` / `prepareText()`. All numeric integer parameters reject fractional, `NaN`, or out-of-range values with `EscposError('INVALID_ARGUMENT')`.
 
 ### `ReceiptStyleDefaults` & `ReceiptOptions`
 
@@ -425,6 +429,7 @@ Pre-decoded, 1-bit monochrome bitmap returned by `Escpos.prepareImage()` and `Es
 | `encoding` | `'cp437' \| 'cp850' \| 'cp1252' \| 'gbk' \| 'shift_jis' \| 'utf8' \| 'auto'` | `'cp437'` |
 | `codePageNumber` | `0–255` | encoding default |
 | `mode` | `'native' \| 'raster'` | `'native'` |
+| `width` | `8–2048` (dots, when `mode: 'raster'`) | `paper.dotsPerLine` |
 | `fontSize` | `8–160` (px, when `mode: 'raster'`) | `24` |
 | `lineSpacing` | `0.8–3.0` (when `mode: 'raster'`) | `1.15` |
 
@@ -485,7 +490,7 @@ Pre-decoded, 1-bit monochrome bitmap returned by `Escpos.prepareImage()` and `Es
 
 | Option | Allowed Values | Default |
 | --- | --- | --- |
-| `width` | `number > 0` (dots) | `paper.dotsPerLine` |
+| `width` | `1–65535` (`ImageOptions`) / `8–2048` (`RasterTextOptions`) | `paper.dotsPerLine` |
 | `paper` | `PaperConfig` | `58` |
 | `align` | `'left' \| 'center' \| 'right'` | `'center'` (images) / `'left'` (`rasterText`) |
 | `dither` *(ImageOptions)* | `'threshold' \| 'floyd-steinberg' \| 'atkinson'` | `'floyd-steinberg'` |
@@ -494,7 +499,7 @@ Pre-decoded, 1-bit monochrome bitmap returned by `Escpos.prepareImage()` and `Es
 | `maxBandHeight` | `0–65535` (`0` disables banding) | `256` |
 | `cut` | `boolean \| CutOptions` | `false` (`true` = partial cut + 3 feed lines) |
 | `bold` *(RasterTextOptions)* | `boolean` | `false` |
-| `underline` *(RasterTextOptions)* | `'none' \| 'single' \| 'double' \| boolean` | `'none'` (any non-`'none'`/`true` enables underline) |
+| `underline` *(RasterTextOptions)* | `'none' \| 'single' \| boolean` | `'none'` (`true` / `'single'` enables underline) |
 | `invert` *(RasterTextOptions)* | `boolean` | `false` |
 | `fontSize` *(RasterTextOptions)* | `8–160` (px) | `24` |
 | `lineSpacing` *(RasterTextOptions)* | `0.8–3.0` | `1.15` |

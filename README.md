@@ -17,11 +17,22 @@ React Native thermal printer library for **ESC/POS receipts**, **TSC / TSPL labe
 The Rust core (`escpos-core`) ships as prebuilt, 16KB page-aligned `.so` binaries for all four Android ABIs, so app developers do **not** need a Rust toolchain installed. Compatible with standard ESC/POS and TSPL/TSC 58mm and 80mm thermal printers over Bluetooth Classic (SPP), Bluetooth Low Energy (BLE), Wi-Fi / LAN (raw TCP port 9100), or USB Host / OTG.
 
 > [!NOTE]
-> **Platform Support:** This library currently supports **Android (API 24–36)** only. iOS is not yet implemented (`ios: null` in `react-native.config.js`).
+> **Platform Support:** The **encoding engine** (`Escpos`, `ReceiptBuilder`, `Tsc`, image dithering, and `TextRenderer`) supports **Android (API 24–36)** and **iOS (15.1+)** via prebuilt Rust binaries (`.so` + `XCFramework`). Built-in printer transports currently support Android; iOS BLE and Wi-Fi/TCP transports are next on the roadmap (custom `PrinterTransport` adapters work on both platforms today).
 
 ---
 
-## Connection Support
+## Platform Support Matrix
+
+### Encoding Engine
+
+| Feature | Android (API 24+) | iOS (15.1+) |
+| --- | :---: | :---: |
+| ESC/POS Commands, Tables, QR, Barcodes (`Rust FFI`) | ✅ | ✅ |
+| TSC / TSPL Labels (`Rust FFI`) | ✅ | ✅ |
+| PNG/JPEG Image Decode & Dithering (`Rust FFI`) | ✅ | ✅ *(byte-identical)* |
+| Universal Raster Text — CJK / RTL / Color Emoji | ✅ *(StaticLayout)* | ✅ *(CoreText)* |
+
+### Connection / Transports
 
 | Connection | Android | iOS |
 | --- | :---: | :---: |
@@ -29,14 +40,15 @@ The Rust core (`escpos-core`) ships as prebuilt, 16KB page-aligned `.so` binarie
 | Bluetooth Low Energy (BLE) | ✅ | Soon |
 | Wi-Fi / LAN (TCP/IP) | ✅ | Soon |
 | USB Host / OTG | ✅ | — |
+| Custom `PrinterTransport` adapter | ✅ | ✅ |
 
 ---
 
 ## Key Features
 
-- **Prebuilt Rust core (no Rust setup for consumers)** — ships `libescpos_ffi.so` for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86` (~3.5 MB total; ~918 KB for `arm64-v8a`).
+- **Prebuilt Rust core (no Rust setup for consumers)** — ships 16KB-aligned `libescpos_ffi.so` for 4 Android ABIs (~3.5 MB total) and `EscposFfi.xcframework` for iOS device + simulator (~3.6 MB total).
 - **Fluent Receipt Builder** — compose receipts with `.group()`, `.each()`, `.if()`, scoped style defaults, tables, QR codes, barcodes, and reusable templates.
-- **Native & Universal Multilingual Text** — supports printer ROM encodings (`cp437`, `cp850`, `cp1252`, `gbk`, `shift_jis`, `utf8`, `auto`) and `mode: 'raster'` via Android `StaticLayout` for Japanese, Chinese, Korean, Hindi, Thai, Arabic (RTL), and Emoji on printers without CJK/Unicode ROMs.
+- **Native & Universal Multilingual Text** — supports printer ROM encodings (`cp437`, `cp850`, `cp1252`, `gbk`, `shift_jis`, `utf8`, `auto`) and `mode: 'raster'` via Android `StaticLayout` / iOS `CoreText` (with 4×4 Bayer dithering for Color Emoji and physical RTL alignment parity) for Japanese, Chinese, Korean, Hindi, Thai, Arabic, and Emoji on printers without CJK/Unicode ROMs.
 - **Image Dithering & Caching** — `Escpos.prepareImage()` decodes PNG/JPEG once (`threshold`, `floyd-steinberg`, `atkinson`) with alpha-to-white compositing and vertical `GS v 0` raster banding.
 - **All 4 Android Transports Built-In** — **Bluetooth Classic (SPP)** (API 24–36 permissions, secure/insecure fallback), **BLE (GATT)** (auto-discovery + ATT MTU negotiation), **Wi-Fi / LAN (TCP/IP)** (multi-printer concurrent sockets, native one-shot `Tcp.send()`, mDNS + multi-port `/24` LAN discovery), and **USB Host / OTG** (multi-printer USB Hub, API 24–36 USB permission dialog, hot-plug attach/detach, bulk transfer).
 - **TSC / TSPL Label Encoding** — declarative `Tsc.label()` builder for text, QR, barcodes, inverted-polarity `BITMAP` images, boxes, bars, erase, and reverse regions.
@@ -49,7 +61,7 @@ The Rust core (`escpos-core`) ships as prebuilt, 16KB page-aligned `.so` binarie
 
 | Requirement | Supported / Minimum |
 | --- | --- |
-| Platform | **Android only** (API 24 / Android 7.0 – API 36 / Android 16) |
+| Platform | **Android** API 24–36 (full engine + 4 transports); **iOS** 15.1+ (full encoding engine; BLE/TCP transports coming soon) |
 | React Native | New Architecture with `react-native-nitro-modules` (`^0.37.2`) |
 | Expo | Development Build (`npx expo prebuild` / EAS Build); **Expo Go is not supported** |
 | Rust toolchain | **Not required** for consumers (only needed when developing this library from source) |
@@ -145,8 +157,7 @@ async function printSampleReceipt(macAddress: string): Promise<void> {
 
 ## Limitations
 
-- **Android only** — iOS is not implemented yet. Calling native APIs on non-Android platforms throws `EscposError('UNSUPPORTED_PLATFORM')`.
-- **Built-in transports cover Android Bluetooth Classic (SPP), BLE (GATT), Wi-Fi / LAN (TCP/IP port 9100), and USB Host / OTG** — custom transports or test mocks can also be plugged in via the [`PrinterTransport`](./docs/bluetooth-and-transport.md#custom-printertransport) interface.
+- **Built-in iOS transports are not yet implemented** — the encoding engine (`Escpos`, `ReceiptBuilder`, `Tsc`, `prepareImage`, `prepareText`, `rasterText`) runs natively on both Android and iOS, while built-in `Bluetooth`, `Ble`, `Tcp`, and `Usb` transports currently run on Android (calling Android-only transport APIs on iOS throws `EscposError('UNSUPPORTED_PLATFORM')`). Custom transports or test mocks can be plugged in on any platform via [`PrinterTransport`](./docs/bluetooth-and-transport.md#custom-printertransport).
 - **Native text encoding depends on printer firmware ROM** — use `mode: 'raster'` or `Escpos.rasterText()` for scripts not present in the printer's ROM.
 - **`Bluetooth.disable()` is not provided** — Android 13 (API 33+) removed silent Bluetooth toggling for third-party apps.
 

@@ -65,6 +65,13 @@ const bytes = Escpos.receipt({ paper: 58 })
   .buildSync();
 ```
 
+### Cross-Platform Notes & Limits (`prepareText` / `rasterText`)
+
+- **OS Text Engines & Fonts:** Android renders via `StaticLayout` (Roboto / Noto fallback) and iOS renders via `CoreText` (San Francisco / Apple fallback). Because system fonts differ, raster text bytes are validated per-platform rather than byte-identical across OSes (while `prepareImage` / `image` run in pure Rust and are byte-identical across Android and iOS).
+- **Color Emoji:** Both Android and iOS keep monochrome text sharp at threshold `160` while applying chroma-boosted **4×4 Bayer ordered dithering** to chromatic pixels (Color Emoji like `🟡`, `😀`, `☕`) so bright emojis retain shape and detail instead of disappearing or turning into solid black blocks.
+- **RTL Alignment Parity:** `align: 'left'` and `align: 'right'` always map to physical left and physical right on both Android and iOS, even on Arabic or Hebrew RTL paragraphs.
+- **Validation & Safety Caps:** Numeric options are validated strictly in JS (`width`: integer `8–2048`, `fontSize`: `8–160`, `lineSpacing`: `0.8–3.0`; non-finite/out-of-range inputs throw `EscposError('INVALID_ARGUMENT')`). On iOS, `CoreTextRasterizer` additionally enforces OOM safety ceilings (`65,536` UTF-16 code units, `16,384` max height dots, and `16,777,216` max pixels ≈ 64 MB temporary RGBA buffer); Android currently relies on OS bitmap allocation limits.
+
 ---
 
 ## 3. Printing Images (PNG / JPEG)
