@@ -158,3 +158,99 @@ jobs:
         run: |
           chmod +x example/android/gradlew
           yarn turbo run build:android --cache-dir="${{ env.TURBO_CACHE_DIR }}"
+
+  ios-engine:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify EscposFfi.xcframework headers, minos, and per-arch C ABI symbol parity
+        run: |
+          set -euo pipefail
+          HEADER="rust/crates/escpos-ffi/include/escpos.h"
+          XCFW="ios/Frameworks/EscposFfi.xcframework"
+          DEV_LIB="${XCFW}/ios-arm64/libescpos_ffi.a"
+          SIM_LIB="${XCFW}/ios-arm64_x86_64-simulator/libescpos_ffi.a"
+
+          cmp -s "${HEADER}" "${XCFW}/ios-arm64/Headers/escpos.h"
+          cmp -s "${HEADER}" "${XCFW}/ios-arm64_x86_64-simulator/Headers/escpos.h"
+
+          otool -l "${DEV_LIB}" | grep -A 3 LC_BUILD_VERSION | grep -q "minos 15.1"
+          otool -arch arm64 -l "${SIM_LIB}" | grep -A 3 LC_BUILD_VERSION | grep -q "minos 15.1"
+          otool -arch x86_64 -l "${SIM_LIB}" | grep -A 3 LC_BUILD_VERSION | grep -q "minos 15.1"
+
+          HEADER_SYMS="$(grep -Eo '(escpos|tsc)_[a-z0-9_]+[[:space:]]*\(' "${HEADER}" | sed 's/[[:space:]]*($//' | sort -u)"
+          test -n "${HEADER_SYMS}"
+
+          verify_slice() {
+            local lib="$1"
+            local arch="$2"
+            local lib_syms
+            lib_syms="$(nm -arch "${arch}" -gUj "${lib}" | grep '^_' | sed 's/^_//' | sort -u)"
+            while IFS= read -r sym; do
+              [ -z "${sym}" ] && continue
+              grep -qx "${sym}" <<< "${lib_syms}" || { echo "Missing ${sym} in ${lib} (${arch})"; exit 1; }
+            done <<< "${HEADER_SYMS}"
+            while IFS= read -r sym; do
+              [ -z "${sym}" ] && continue
+              grep -qx "${sym}" <<< "${HEADER_SYMS}" || { echo "Unexpected exported ${sym} in ${lib} (${arch})"; exit 1; }
+            done <<< "${lib_syms}"
+          }
+
+          verify_slice "${DEV_LIB}" "arm64"
+          verify_slice "${SIM_LIB}" "arm64"
+          verify_slice "${SIM_LIB}" "x86_64"
+
+      - name: Setup Node & Yarn
+        uses: ./.github/actions/setup
+
+      - name: Generate nitrogen code
+        run: yarn nitrogen
+
+      - name: Cache Bundler gems
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: example/vendor/bundle
+          key: ${{ runner.os }}-gems-${{ hashFiles('example/Gemfile') }}
+          restore-keys: |
+            ${{ runner.os }}-gems-
+
+      - name: Install Ruby gems & CocoaPods
+        run: |
+          cd example
+          bundle install
+          cd ios
+          bundle exec pod install
+
+      - name: Run native iOS XCTest suite (Simulator)
+        run: |
+          SIM_ID="$(xcrun simctl list devices available -j | node -e '
+            const data = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            for (const [runtime, list] of Object.entries(data.devices || {})) {
+              if (!runtime.includes("iOS")) continue;
+              const iphone = list.find((d) => d.isAvailable && d.name.includes("iPhone"));
+              if (iphone) { console.log(iphone.udid); process.exit(0); }
+            }
+            process.exit(1);
+          ')"
+          echo "Using iOS Simulator UDID: ${SIM_ID}"
+          xcodebuild test \
+            -workspace example/ios/ViokuReactNativeEscposExample.xcworkspace \
+            -scheme ViokuReactNativeEscpos-Unit-Tests \
+            -destination "id=${SIM_ID}" \
+            -derivedDataPath example/ios/build \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build example for iOS device (arm64, unsigned)
+        run: |
+          xcodebuild build \
+            -workspace example/ios/ViokuReactNativeEscposExample.xcworkspace \
+            -scheme ViokuReactNativeEscposExample \
+            -configuration Debug \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath example/ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO
