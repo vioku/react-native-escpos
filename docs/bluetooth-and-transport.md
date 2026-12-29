@@ -4,12 +4,20 @@
 
 ---
 
-## Scanning & Paired Devices
+## Bluetooth Classic (SPP) — Scanning & Paired Devices (Android Only)
+
+> [!NOTE]
+> **Android Only:** Classic Bluetooth (SPP / RFCOMM) is supported on **Android only** because Apple restricts non-MFi SPP on iOS. Always guard `Bluetooth` calls with `Platform.OS === 'android'`, or use [BLE (GATT)](#bluetooth-low-energy-ble) / [Wi-Fi and LAN (TCP/IP)](#wi-fi-and-lan-tcpip) for cross-platform Android & iOS printing.
 
 ```ts
+import { Platform } from 'react-native';
 import { Bluetooth } from '@vioku/react-native-escpos';
 
 async function scanForPrinters(): Promise<() => Promise<void>> {
+  if (Platform.OS !== 'android') {
+    return async () => {};
+  }
+
   // 1. Check & request permissions (API 24–36)
   const granted = await Bluetooth.requestPermissions();
   if (!granted) {
@@ -49,13 +57,14 @@ async function scanForPrinters(): Promise<() => Promise<void>> {
 
 ---
 
-## Printer Lifecycle: Connect, Print & Disconnect
+## SPP Printer Lifecycle: Connect, Print & Disconnect (Android Only)
 
 Budget thermal printers frequently drop bytes when flooded with large raster payloads or hang during `BluetoothSocket.connect()`. Built-in safeguards handle timeouts, RFCOMM fallback, and serialized chunked writes.
 
 Always disconnect inside `finally` (or manage a long-lived connection via [`usePrinter()`](./react-hooks.md)) to avoid leaking an open SPP socket:
 
 ```ts
+import { Platform } from 'react-native';
 import {
   Escpos,
   EscposError,
@@ -63,6 +72,13 @@ import {
 } from '@vioku/react-native-escpos';
 
 async function printOrder(macAddress: string): Promise<void> {
+  if (Platform.OS !== 'android') {
+    throw new EscposError(
+      'UNSUPPORTED_PLATFORM',
+      'Bluetooth Classic (SPP) is Android-only; use createBlePrinter() or Tcp.send() on iOS'
+    );
+  }
+
   const printer = await createBluetoothPrinter(macAddress, {
     timeoutMs: 8000,   // prevents Android's 12s+ connect hang
     insecure: false,   // try secure RFCOMM first
@@ -91,62 +107,86 @@ async function printOrder(macAddress: string): Promise<void> {
 }
 ```
 
-### Checking Active Connection & Unpairing
+### Checking Active Connection & Unpairing (Android Only)
 
 ```ts
+import { Platform } from 'react-native';
 import { Bluetooth } from '@vioku/react-native-escpos';
 
-// Check the currently connected SPP device (or null if disconnected)
-const active = await Bluetooth.getConnectedDevice();
+async function manageSppBonding(macAddress: string): Promise<void> {
+  if (Platform.OS !== 'android') {
+    return;
+  }
 
-// Remove Android bonding for a paired device MAC address
-await Bluetooth.unpair('66:22:33:44:55:66');
+  // Check the currently connected SPP device (or null if disconnected)
+  const active = await Bluetooth.getConnectedDevice();
+  console.log('Active SPP device:', active);
+
+  // Remove Android bonding for a paired device MAC address
+  await Bluetooth.unpair(macAddress);
+}
 ```
 
 ---
 
-## Connection & State Events
+## SPP Connection & State Events (Android Only)
 
 Every `Bluetooth.on(...)` call returns an unsubscribe function. Always call the returned function when unmounting or cleaning up:
 
 ```ts
+import { Platform } from 'react-native';
 import { Bluetooth } from '@vioku/react-native-escpos';
 
-const unsubConnected = Bluetooth.on('connected', (device) => {
-  console.log('Connected:', device.address);
-});
-const unsubDisconnected = Bluetooth.on('disconnected', ({ address }) => {
-  console.log('Disconnected:', address);
-});
-const unsubFailed = Bluetooth.on('connectionFailed', ({ address, reason }) => {
-  console.warn('Failed:', address, reason);
-});
-const unsubState = Bluetooth.on('bluetoothStateChanged', ({ enabled }) => {
-  console.log('Bluetooth enabled:', enabled);
-});
+function subscribeSppEvents(): () => void {
+  if (Platform.OS !== 'android') {
+    return () => {};
+  }
 
-// Later, clean up listeners:
-unsubConnected();
-unsubDisconnected();
-unsubFailed();
-unsubState();
+  const unsubConnected = Bluetooth.on('connected', (device) => {
+    console.log('Connected:', device.address);
+  });
+  const unsubDisconnected = Bluetooth.on('disconnected', ({ address }) => {
+    console.log('Disconnected:', address);
+  });
+  const unsubFailed = Bluetooth.on('connectionFailed', ({ address, reason }) => {
+    console.warn('Failed:', address, reason);
+  });
+  const unsubState = Bluetooth.on('bluetoothStateChanged', ({ enabled }) => {
+    console.log('Bluetooth enabled:', enabled);
+  });
+
+  // Return cleanup callback to remove all listeners
+  return () => {
+    unsubConnected();
+    unsubDisconnected();
+    unsubFailed();
+    unsubState();
+  };
+}
 ```
 
 ---
 
-## Two-Way Printer Status (`DLE EOT`)
+## Two-Way Printer Status (`DLE EOT`) (Android SPP)
 
-For printers that support real-time status queries over SPP:
+For printers that support real-time status queries over SPP (use `Ble.write()` / `Ble.read()` or `Tcp.write()` / `Tcp.read()` on iOS):
 
 ```ts
+import { Platform } from 'react-native';
 import { Bluetooth, Escpos } from '@vioku/react-native-escpos';
 
-await Bluetooth.write(Escpos.status('paperRoll'));
-const response = await Bluetooth.read(1000); // timeoutMs
-if (response.length > 0) {
-  const statusByte = response[0]!;
-  const paperOut = (statusByte & 0x60) === 0x60;
-  console.log('Paper out:', paperOut);
+async function checkPaperRollStatus(): Promise<boolean | null> {
+  if (Platform.OS !== 'android') {
+    return null;
+  }
+
+  await Bluetooth.write(Escpos.status('paperRoll'));
+  const response = await Bluetooth.read(1000); // timeoutMs
+  if (response.length > 0) {
+    const statusByte = response[0]!;
+    return (statusByte & 0x60) === 0x60; // true = paper out
+  }
+  return null;
 }
 ```
 
@@ -343,18 +383,22 @@ unsubDone();
 
 ---
 
-## USB Host and OTG
+## USB Host and OTG (Android Only)
 
-For wired USB thermal printers connected via a USB-C / Micro-USB OTG adapter or POS USB Hub, use the `Usb` namespace and `createUsbPrinter()`.
+> [!NOTE]
+> **Android Only:** Raw USB Host bulk transfers are supported on **Android only** (iOS does not expose raw USB Host APIs to standard apps). Always guard `Usb` calls with `Platform.OS === 'android'`.
+
+For wired USB thermal printers connected to an Android device via a USB-C / Micro-USB OTG adapter or POS USB Hub, use the `Usb` namespace and `createUsbPrinter()`.
 
 ### Listing, Requesting Permission & Printing Over USB
 
 ```ts
+import { Platform } from 'react-native';
 import { Escpos, Usb, createUsbPrinter } from '@vioku/react-native-escpos';
 
 async function printViaUsb(): Promise<void> {
-  if (!Usb.isSupported()) {
-    throw new Error('USB Host (OTG) is not supported on this device');
+  if (Platform.OS !== 'android' || !Usb.isSupported()) {
+    throw new Error('USB Host (OTG) is only supported on Android devices');
   }
 
   // Filters to USB Printer Class (0x07) & bulk-OUT printer candidates by default.
@@ -389,18 +433,26 @@ async function printViaUsb(): Promise<void> {
 `UsbManager` keys connections by Android's unique USB bus path (`device.id`, e.g. `"/dev/bus/usb/001/002"`), so multiple printers (even with identical `vendorId` / `productId`) on a USB Hub can print simultaneously:
 
 ```ts
+import { Platform } from 'react-native';
 import { Usb } from '@vioku/react-native-escpos';
 
-const unsubAttach = Usb.on('deviceAttached', (dev) => {
-  console.log('USB attached:', dev.productName || dev.id);
-});
-const unsubDetach = Usb.on('deviceDetached', ({ id, vendorId, productId }) => {
-  console.log('USB detached:', id, vendorId, productId);
-});
+function subscribeUsbHotPlug(): () => void {
+  if (Platform.OS !== 'android') {
+    return () => {};
+  }
 
-// Later:
-unsubAttach();
-unsubDetach();
+  const unsubAttach = Usb.on('deviceAttached', (dev) => {
+    console.log('USB attached:', dev.productName || dev.id);
+  });
+  const unsubDetach = Usb.on('deviceDetached', ({ id, vendorId, productId }) => {
+    console.log('USB detached:', id, vendorId, productId);
+  });
+
+  return () => {
+    unsubAttach();
+    unsubDetach();
+  };
+}
 ```
 
 ### USB Notes & Caveats

@@ -9,10 +9,15 @@
 ## Complete Shipping / Product Label Example
 
 ```ts
-import { createBluetoothPrinter, Tsc } from '@vioku/react-native-escpos';
+import { Platform } from 'react-native';
+import {
+  createBlePrinter,
+  createBluetoothPrinter,
+  Tsc,
+} from '@vioku/react-native-escpos';
 
 async function printProductLabel(
-  macAddress: string,
+  printerAddress: string,
   logoPngBytes: Uint8Array
 ): Promise<void> {
   const labelBytes = await Tsc.label({
@@ -85,12 +90,19 @@ async function printProductLabel(
     ],
   });
 
-  const printer = await createBluetoothPrinter(macAddress, {
-    timeoutMs: 8000,
-  });
+  // Classic SPP on Android (MAC) or BLE GATT on iOS (peripheral UUID); Tcp.send() also works on both
+  const printer =
+    Platform.OS === 'android'
+      ? await createBluetoothPrinter(printerAddress, { timeoutMs: 8000 })
+      : await createBlePrinter(printerAddress, { timeoutMs: 10_000 });
 
   try {
-    await printer.print(labelBytes, { chunkSize: 512, delayMs: 10 });
+    await printer.print(
+      labelBytes,
+      Platform.OS === 'android'
+        ? { chunkSize: 512, delayMs: 10 }
+        : { delayMs: 5 }
+    );
   } finally {
     await printer.disconnect();
   }

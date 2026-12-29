@@ -21,11 +21,14 @@ Optional React hooks are exported from the `@vioku/react-native-escpos/react` su
 | `useUsbDevices(options?)` | `UsbDevicesResult` | Lists attached Android USB / OTG printers (`supported`, `devices`, `loading`, `error`, `refresh()`) and auto-refreshes on `deviceAttached` / `deviceDetached`. |
 | `useUsbPrinter()` | `UsbPrinterHookResult` | Manages a single Android USB / OTG printer (`device`, `connected`, `connecting`, `printing`, `error`, `connect(deviceId, options?)`, `disconnect()`, `print()`). Syncs existing connection on mount. |
 
-## Example Screen
+## Example Screen (Android Bluetooth Classic / SPP)
+
+> [!NOTE]
+> `useBluetoothState`, `useBluetoothScan`, and `usePrinter` target **Android Bluetooth Classic (SPP)**. Guard calls with `Platform.OS === 'android'` or use the cross-platform BLE / TCP hooks below on iOS.
 
 ```tsx
 import { useCallback } from 'react';
-import { Alert, Button, FlatList, Text, View } from 'react-native';
+import { Alert, Button, FlatList, Platform, Text, View } from 'react-native';
 import { Escpos, EscposError } from '@vioku/react-native-escpos';
 import {
   useBluetoothScan,
@@ -39,6 +42,9 @@ export function PrinterScreen() {
   const printer = usePrinter();
 
   const onScan = useCallback(async () => {
+    if (Platform.OS !== 'android') {
+      return;
+    }
     const ok = await bt.requestPermissions();
     if (!ok) {
       return;
@@ -52,6 +58,9 @@ export function PrinterScreen() {
 
   const onConnect = useCallback(
     async (address: string) => {
+      if (Platform.OS !== 'android') {
+        return;
+      }
       try {
         await scan.stopScan();
         await printer.connect(address, { timeoutMs: 8000 });
@@ -65,6 +74,9 @@ export function PrinterScreen() {
   );
 
   const onPrint = useCallback(async () => {
+    if (Platform.OS !== 'android') {
+      return;
+    }
     try {
       const receipt = Escpos.receipt({ paper: 58 })
         .text('TOKO MAJU', { align: 'center', bold: true, size: [2, 2] })
@@ -79,6 +91,14 @@ export function PrinterScreen() {
       Alert.alert('Print Failed', message);
     }
   }, [printer]);
+
+  if (Platform.OS !== 'android') {
+    return (
+      <View>
+        <Text>Bluetooth Classic (SPP) is Android-only. Use BLE or TCP on iOS.</Text>
+      </View>
+    );
+  }
 
   return (
     <View>
@@ -122,49 +142,106 @@ export function PrinterScreen() {
 For cross-platform BLE printers (Android & iOS), use `useBleState()` together with `useBleScan()` and `useBlePrinter()`:
 
 ```tsx
-import { useBlePrinter, useBleScan, useBleState } from '@vioku/react-native-escpos/react';
+import { Button, View } from 'react-native';
+import { Escpos } from '@vioku/react-native-escpos';
+import {
+  useBlePrinter,
+  useBleScan,
+  useBleState,
+} from '@vioku/react-native-escpos/react';
 
-const ble = useBleState();
-const bleScan = useBleScan();
-const blePrinter = useBlePrinter();
+export function BleQuickActions() {
+  const ble = useBleState();
+  const bleScan = useBleScan();
+  const blePrinter = useBlePrinter();
 
-// Request Bluetooth permission & start BLE scan (auto-stops after 10s)
-await ble.requestPermissions();
-await bleScan.startScan({ timeoutMs: 10_000 });
+  const onScan = async () => {
+    if (await ble.requestPermissions()) {
+      await bleScan.startScan({ timeoutMs: 10_000 });
+    }
+  };
 
-// Connect & print
-await blePrinter.connect(device.address, { timeoutMs: 10_000 });
-await blePrinter.print(receipt, { delayMs: 5 });
+  const onPrintFirst = async () => {
+    const target = bleScan.devices[0];
+    if (!target) {
+      return;
+    }
+    const receipt = Escpos.receipt({ paper: 58 }).text('BLE OK').cut();
+    await blePrinter.connect(target.address, { timeoutMs: 10_000 });
+    await blePrinter.print(receipt, { delayMs: 5 });
+  };
+
+  return (
+    <View>
+      <Button title="Scan BLE" onPress={onScan} />
+      <Button title="Print BLE" onPress={onPrintFirst} />
+    </View>
+  );
+}
 ```
 
 ## Using Wi-Fi / TCP Hooks (`useTcpScan` & `useTcpPrinter`)
 
-No Bluetooth permissions are needed for LAN/Wi-Fi printing:
+No Bluetooth permissions are needed for LAN/Wi-Fi printing (on iOS, declare `NSLocalNetworkUsageDescription` and `NSBonjourServices` in `Info.plist`):
 
 ```tsx
+import { Button, View } from 'react-native';
+import { Escpos } from '@vioku/react-native-escpos';
 import { useTcpPrinter, useTcpScan } from '@vioku/react-native-escpos/react';
 
-const tcpScan = useTcpScan();
-const tcpPrinter = useTcpPrinter();
+export function TcpQuickActions() {
+  const tcpScan = useTcpScan();
+  const tcpPrinter = useTcpPrinter();
 
-// Discover LAN printers across ports 9100–9102 (mDNS + /24 subnet)
-await tcpScan.startScan({ ports: [9100, 9101, 9102] });
+  const onScan = async () => {
+    // Discover LAN printers across ports 9100–9102 (mDNS + /24 subnet)
+    await tcpScan.startScan({ ports: [9100, 9101, 9102] });
+  };
 
-// One-shot print (connect -> write -> close; recommended for port 9100)
-await tcpPrinter.send('192.168.1.100', receipt, { port: 9100 });
+  const onSend = async () => {
+    const receipt = Escpos.receipt({ paper: 80 }).text('TCP OK').cut();
+    // One-shot print (connect -> write -> close; recommended for port 9100)
+    await tcpPrinter.send('192.168.1.100', receipt, { port: 9100 });
+  };
+
+  return (
+    <View>
+      <Button title="Scan LAN" onPress={onScan} />
+      <Button title="Send TCP" onPress={onSend} />
+    </View>
+  );
+}
 ```
 
-## Using USB / OTG Hooks (`useUsbDevices` & `useUsbPrinter`)
+## Using USB / OTG Hooks (`useUsbDevices` & `useUsbPrinter`) (Android Only)
 
 ```tsx
+import { Button, Platform, Text, View } from 'react-native';
+import { Escpos } from '@vioku/react-native-escpos';
 import { useUsbDevices, useUsbPrinter } from '@vioku/react-native-escpos/react';
 
-const usb = useUsbDevices(); // auto-refreshes on USB attach/detach
-const usbPrinter = useUsbPrinter();
+export function UsbQuickActions() {
+  const usb = useUsbDevices(); // auto-refreshes on Android USB attach/detach
+  const usbPrinter = useUsbPrinter();
 
-if (usb.devices[0]) {
-  await usbPrinter.connect(usb.devices[0].id); // auto-requests USB permission
-  await usbPrinter.print(receipt);
+  const onPrintUsb = async () => {
+    if (Platform.OS !== 'android' || !usb.devices[0]) {
+      return;
+    }
+    const receipt = Escpos.receipt({ paper: 80 }).text('USB OK').cut();
+    await usbPrinter.connect(usb.devices[0].id); // auto-requests USB permission
+    await usbPrinter.print(receipt);
+  };
+
+  if (Platform.OS !== 'android') {
+    return <Text>USB Host / OTG is only supported on Android.</Text>;
+  }
+
+  return (
+    <View>
+      <Button title="Print USB" onPress={onPrintUsb} />
+    </View>
+  );
 }
 ```
 

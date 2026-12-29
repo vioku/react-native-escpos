@@ -585,7 +585,7 @@ try {
         // Prompt user to grant Bluetooth permission
         break;
       case 'BLUETOOTH_DISABLED':
-        // Call Bluetooth.requestEnable()
+        // Call Ble.requestEnable() (Android opens prompt; iOS returns current state)
         break;
       case 'CONNECTION_TIMEOUT':
       case 'DISCONNECTED':

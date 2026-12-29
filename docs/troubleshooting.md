@@ -62,18 +62,26 @@ const receipt = await Escpos.receipt({ paper: 58 })
 
 ---
 
-## 5. `connect()` Fails on Budget Thermal Printers
+## 5. `connect()` Fails on Budget Thermal Printers (Android SPP)
 
 **Cause:** Some budget printers reject standard secure RFCOMM pairing handshakes or take longer to wake from standby.
 
-**Fix:** Ensure `autoRetry: true` (default) or connect directly with `insecure: true`:
+**Fix:** Ensure `autoRetry: true` (default) or connect directly with `insecure: true` on Android:
 
 ```ts
-const printer = await createBluetoothPrinter(address, {
-  timeoutMs: 10_000,
-  insecure: true,
-  autoRetry: true,
-});
+import { Platform } from 'react-native';
+import { createBluetoothPrinter } from '@vioku/react-native-escpos';
+
+async function connectSppWithFallback(address: string) {
+  if (Platform.OS !== 'android') {
+    return null;
+  }
+  return createBluetoothPrinter(address, {
+    timeoutMs: 10_000,
+    insecure: true,
+    autoRetry: true,
+  });
+}
 ```
 
 ---
@@ -145,7 +153,7 @@ If you use `createTcpPrinter()`, make sure `await printer.disconnect()` runs in 
 
 ---
 
-## 11. USB Printer Not Listed or `bulkTransfer` Times Out
+## 11. USB Printer Not Listed or `bulkTransfer` Times Out (Android Only)
 
 **Cause:** Some vendor-specific USB printers do not advertise standard USB Printer Class (`0x07`), or large raster payloads exceed the default `5_000 ms` per-chunk `bulkTransfer` timeout.
 
@@ -154,9 +162,17 @@ If you use `createTcpPrinter()`, make sure `await printer.disconnect()` runs in 
 - Increase `timeoutMs` (e.g. `15_000`) when printing large raster images over USB:
 
 ```ts
-const printer = await createUsbPrinter(device.id, {
-  timeoutMs: 15_000,
-});
+import { Platform } from 'react-native';
+import { createUsbPrinter } from '@vioku/react-native-escpos';
+
+async function connectSlowUsbPrinter(deviceId: string) {
+  if (Platform.OS !== 'android') {
+    return null;
+  }
+  return createUsbPrinter(deviceId, {
+    timeoutMs: 15_000,
+  });
+}
 ```
 
 ---

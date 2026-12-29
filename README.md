@@ -104,26 +104,33 @@ npx expo prebuild
 ## Quick Example
 
 ```ts
+import { Platform } from 'react-native';
 import {
+  Ble,
   Bluetooth,
   Escpos,
+  createBlePrinter,
   createBluetoothPrinter,
 } from '@vioku/react-native-escpos';
 
-async function printSampleReceipt(macAddress: string): Promise<void> {
-  // 1. Request Android Bluetooth permissions (API 24–36 handled automatically)
-  const granted = await Bluetooth.requestPermissions();
+async function printSampleReceipt(printerAddress: string): Promise<void> {
+  // 1. Request Bluetooth permissions (Android API 24–36 or iOS CoreBluetooth)
+  const granted =
+    Platform.OS === 'android'
+      ? await Bluetooth.requestPermissions()
+      : await Ble.requestPermissions();
   if (!granted) {
     throw new Error('Bluetooth permission denied');
   }
 
-  // 2. Connect to a paired thermal printer
-  const printer = await createBluetoothPrinter(macAddress, {
-    timeoutMs: 8000,
-  });
+  // 2. Connect: Classic SPP on Android (MAC) or BLE GATT on iOS (peripheral UUID)
+  const printer =
+    Platform.OS === 'android'
+      ? await createBluetoothPrinter(printerAddress, { timeoutMs: 8000 })
+      : await createBlePrinter(printerAddress, { timeoutMs: 10_000 });
 
   try {
-    // 3. Build & print a receipt
+    // 3. Build & print a receipt (same Rust engine on both Android & iOS)
     const receipt = Escpos.receipt({ paper: 58 })
       .group({ align: 'center' }, (r) => {
         r.text('TOKO MAJU', { bold: true, size: [2, 2] });
@@ -135,7 +142,12 @@ async function printSampleReceipt(macAddress: string): Promise<void> {
       .qr('https://github.com/vioku/react-native-escpos', { mode: 'raster' })
       .cut({ feedLines: 3 });
 
-    await printer.print(receipt, { chunkSize: 512, delayMs: 10 });
+    await printer.print(
+      receipt,
+      Platform.OS === 'android'
+        ? { chunkSize: 512, delayMs: 10 }
+        : { delayMs: 5 }
+    );
   } finally {
     await printer.disconnect();
   }

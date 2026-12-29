@@ -135,26 +135,31 @@ The library's `AndroidManifest.xml` automatically merges all required Bluetooth 
 > [!TIP]
 > - **BLE:** See [Bluetooth & Transports — BLE](./bluetooth-and-transport.md#bluetooth-low-energy-ble).
 > - **Wi-Fi / LAN (TCP/IP):** No runtime permissions required (`INTERNET` and `ACCESS_NETWORK_STATE` are install-time normal permissions) — see [Wi-Fi and LAN (TCP/IP)](./bluetooth-and-transport.md#wi-fi-and-lan-tcpip).
-> - **USB / OTG:** Uses Android's per-device USB permission dialog automatically via `Usb.connect()` / `createUsbPrinter()` — see [USB Host and OTG](./bluetooth-and-transport.md#usb-host-and-otg).
+> - **USB / OTG:** Uses Android's per-device USB permission dialog automatically via `Usb.connect()` / `createUsbPrinter()` — see [USB Host and OTG](./bluetooth-and-transport.md#usb-host-and-otg-android-only).
 
-Always check hardware support, request permissions, and ensure Bluetooth is enabled before scanning or connecting:
+Always check platform & hardware support, request permissions, and ensure Bluetooth is enabled before scanning or connecting:
 
 ```ts
-import { Bluetooth } from '@vioku/react-native-escpos';
+import { Platform } from 'react-native';
+import { Ble, Bluetooth } from '@vioku/react-native-escpos';
 
 async function ensureBluetoothReady(): Promise<boolean> {
-  if (!Bluetooth.isSupported()) {
+  // Bluetooth Classic (SPP) is Android-only; use Ble on iOS (or cross-platform)
+  const adapter = Platform.OS === 'android' ? Bluetooth : Ble;
+
+  if (!adapter.isSupported()) {
     return false;
   }
 
-  const granted = await Bluetooth.requestPermissions();
+  const granted = await adapter.requestPermissions();
   if (!granted) {
     return false;
   }
 
-  const enabled = await Bluetooth.isEnabled();
+  const enabled = await adapter.isEnabled();
   if (!enabled) {
-    return Bluetooth.requestEnable(); // Opens Android system prompt
+    // Opens system enable prompt on Android; returns current adapter state on iOS
+    return adapter.requestEnable();
   }
 
   return true;
@@ -165,26 +170,34 @@ async function ensureBluetoothReady(): Promise<boolean> {
 
 ## Your First Print
 
-Always wrap printing in `try / finally` so the Bluetooth SPP socket is closed cleanly even if writing fails:
+Always wrap printing in `try / finally` so the printer connection is closed cleanly even if writing fails:
 
 ```ts
+import { Platform } from 'react-native';
 import {
+  Ble,
   Bluetooth,
   Escpos,
   EscposError,
+  createBlePrinter,
   createBluetoothPrinter,
 } from '@vioku/react-native-escpos';
 
-async function printFirstReceipt(macAddress: string): Promise<void> {
+async function printFirstReceipt(printerAddress: string): Promise<void> {
   try {
-    const granted = await Bluetooth.requestPermissions();
+    const granted =
+      Platform.OS === 'android'
+        ? await Bluetooth.requestPermissions()
+        : await Ble.requestPermissions();
     if (!granted) {
       return;
     }
 
-    const printer = await createBluetoothPrinter(macAddress, {
-      timeoutMs: 8000,
-    });
+    // Android SPP uses MAC address; iOS BLE uses the CoreBluetooth peripheral UUID
+    const printer =
+      Platform.OS === 'android'
+        ? await createBluetoothPrinter(printerAddress, { timeoutMs: 8000 })
+        : await createBlePrinter(printerAddress, { timeoutMs: 10_000 });
 
     try {
       const receipt = Escpos.receipt({ paper: 58 })
@@ -193,7 +206,12 @@ async function printFirstReceipt(macAddress: string): Promise<void> {
         .row('Item 1', 'Rp 15.000')
         .cut({ feedLines: 3 });
 
-      await printer.print(receipt, { chunkSize: 512, delayMs: 10 });
+      await printer.print(
+        receipt,
+        Platform.OS === 'android'
+          ? { chunkSize: 512, delayMs: 10 }
+          : { delayMs: 5 }
+      );
     } finally {
       await printer.disconnect();
     }
