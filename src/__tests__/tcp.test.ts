@@ -11,6 +11,7 @@ import { EscposError } from '../errors';
 import { Escpos, __setEscposNativeForTests } from '../escpos';
 import type { EscposEncoder as NativeEscposEncoder } from '../escpos/EscposEncoder.nitro';
 import { createTcpPrinter } from '../printer';
+import { mapTcpScanError } from '../react';
 import { Tcp, __setTcpNativeForTests } from '../tcp';
 import type {
   NativeTcpConnectOptions,
@@ -185,7 +186,7 @@ describe('Tcp and createTcpPrinter', () => {
     expect(mockTcp.disconnect).not.toHaveBeenCalled();
   });
 
-  it('validates host, port, timeouts, scan flags, and unknown events client-side', async () => {
+  it('validates host, port, timeouts, integers, subnetPrefix, scan flags, and unknown events client-side', async () => {
     await expect(Tcp.connect('   ')).rejects.toMatchObject({
       code: 'INVALID_ARGUMENT',
     });
@@ -193,23 +194,46 @@ describe('Tcp and createTcpPrinter', () => {
       Tcp.connect('192.168.1.100', { port: 70000 })
     ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(
+      Tcp.connect('192.168.1.100', { port: 9100.5 })
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(
       Tcp.connect('192.168.1.100', { timeoutMs: -1 })
     ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(
+      Tcp.connect('192.168.1.100', { timeoutMs: 1500.5 })
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(
+      Tcp.write('192.168.1.100:9100', new Uint8Array([0x1b]), {
+        chunkSize: 12.5,
+      })
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(Tcp.read('192.168.1.100:9100', 500.5)).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT',
+    });
     await expect(
       Tcp.startScan({ useMdns: false, useSubnetScan: false })
     ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(Tcp.startScan({ ports: [9100, 70000] })).rejects.toMatchObject(
       { code: 'INVALID_ARGUMENT' }
     );
+    await expect(
+      Tcp.startScan({ subnetPrefix: '192.168' })
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(
+      Tcp.startScan({ subnetPrefix: '192.168.256' })
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
 
-    await Tcp.startScan({ ports: [9100, 9101, 9100, 9102] });
+    await Tcp.startScan({
+      ports: [9100, 9101, 9100, 9102],
+      subnetPrefix: ' 192.168.01 ',
+    });
     expect(mockTcp.startScan).toHaveBeenCalledWith({
       ports: [9100, 9101, 9102],
       timeoutMs: 0,
       probeTimeoutMs: 300,
       useMdns: true,
       useSubnetScan: true,
-      subnetPrefix: '',
+      subnetPrefix: '192.168.1',
     });
 
     expect(() =>
@@ -218,9 +242,19 @@ describe('Tcp and createTcpPrinter', () => {
     ).toThrow(EscposError);
   });
 
-  it('returns false for isSupported and throws UNSUPPORTED_PLATFORM on non-Android', async () => {
+  it('supports iOS as well as Android, and throws UNSUPPORTED_PLATFORM on unsupported platforms', async () => {
     Object.defineProperty(Platform, 'OS', {
       value: 'ios',
+      configurable: true,
+    });
+
+    expect(Tcp.isSupported()).toBe(true);
+    const dev = await Tcp.connect('192.168.1.100');
+    expect(dev.id).toBe('192.168.1.100:9100');
+    expect(mockTcp.connect).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(Platform, 'OS', {
+      value: 'web',
       configurable: true,
     });
 
@@ -228,5 +262,16 @@ describe('Tcp and createTcpPrinter', () => {
     await expect(Tcp.connect('192.168.1.100')).rejects.toMatchObject({
       code: 'UNSUPPORTED_PLATFORM',
     });
+  });
+
+  it('maps iOS Local Network permission denial (-65570) to PERMISSION_DENIED in mapTcpScanError', () => {
+    const permErr = mapTcpScanError(-65570, 'Local network permission denied');
+    expect(permErr).toBeInstanceOf(EscposError);
+    expect(permErr.code).toBe('PERMISSION_DENIED');
+    expect(permErr.message).toBe('Local network permission denied');
+
+    const otherErr = mapTcpScanError(-1, 'mDNS discovery failed');
+    expect(otherErr.code).toBe('INTERNAL_ERROR');
+    expect(otherErr.message).toBe('mDNS discovery failed (code=-1)');
   });
 });

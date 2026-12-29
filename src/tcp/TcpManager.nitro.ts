@@ -40,6 +40,7 @@ export interface NativeTcpScanOptions {
 }
 
 export interface TcpManager extends HybridObject<{
+  ios: 'swift';
   android: 'kotlin';
 }> {
   connect(

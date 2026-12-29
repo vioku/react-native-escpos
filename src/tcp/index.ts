@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import { NitroModules } from 'react-native-nitro-modules';
 import { EscposError, toEscposError } from '../errors';
 import { ReceiptBuilder } from '../escpos/receipt';
+import { assertIntInRange } from '../escpos/validation';
 import {
   toArrayBuffer,
   type PrinterTransport,
@@ -69,10 +70,10 @@ export interface TcpEventMap {
 let cachedNative: NativeTcpManager | null = null;
 
 function getNative(): NativeTcpManager {
-  if (Platform.OS !== 'android') {
+  if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
     throw new EscposError(
       'UNSUPPORTED_PLATFORM',
-      `@vioku/react-native-escpos only supports Android (current platform: ${Platform.OS})`
+      `@vioku/react-native-escpos TCP transport only supports Android and iOS (current platform: ${Platform.OS})`
     );
   }
   if (!cachedNative) {
@@ -125,6 +126,12 @@ function toTcpDevice(native: NativeTcpDevice): TcpDevice {
   };
 }
 
+const MAX_TIMEOUT_MS = 600_000;
+const MAX_SCAN_TIMEOUT_MS = 300_000;
+const MAX_PROBE_TIMEOUT_MS = 30_000;
+const MAX_CHUNK_SIZE = 16 * 1024 * 1024;
+const MAX_DELAY_MS = 60_000;
+
 function assertValidHost(host: string): string {
   const trimmed = host.trim();
   if (!trimmed) {
@@ -134,23 +141,29 @@ function assertValidHost(host: string): string {
 }
 
 function assertValidPort(port: number): number {
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new EscposError(
-      'INVALID_ARGUMENT',
-      `Invalid TCP port (expected integer 1–65535): ${port}`
-    );
-  }
-  return port;
+  return assertIntInRange(port, 1, 65535, 'port');
 }
 
-function assertNonNegative(value: number, fieldName: string): number {
-  if (!Number.isFinite(value) || value < 0) {
+function assertValidSubnetPrefix(prefix: string): string {
+  const trimmed = prefix.trim();
+  if (!trimmed) {
+    return '';
+  }
+  const parts = trimmed.split('.');
+  if (
+    parts.length !== 3 ||
+    parts.some((p) => {
+      if (!/^\d{1,3}$/.test(p)) return true;
+      const n = Number(p);
+      return n < 0 || n > 255;
+    })
+  ) {
     throw new EscposError(
       'INVALID_ARGUMENT',
-      `${fieldName} must be a non-negative number (received ${value})`
+      `Invalid IPv4 subnetPrefix (expected e.g. "192.168.1"): ${prefix}`
     );
   }
-  return value;
+  return parts.map((p) => String(Number(p))).join('.');
 }
 
 function assertConnectionId(connectionId: string): string {
@@ -166,15 +179,17 @@ function assertConnectionId(connectionId: string): string {
 
 export const Tcp = {
   isSupported(): boolean {
-    return Platform.OS === 'android';
+    return Platform.OS === 'android' || Platform.OS === 'ios';
   },
 
   async connect(host: string, options?: TcpConnectOptions): Promise<TcpDevice> {
     try {
       const normalizedHost = assertValidHost(host);
       const port = assertValidPort(options?.port ?? DEFAULT_CONNECT.port);
-      const timeoutMs = assertNonNegative(
+      const timeoutMs = assertIntInRange(
         options?.timeoutMs ?? DEFAULT_CONNECT.timeoutMs,
+        0,
+        MAX_TIMEOUT_MS,
         'timeoutMs'
       );
       const dev = await getNative().connect(normalizedHost, {
@@ -218,8 +233,10 @@ export const Tcp = {
     try {
       const normalizedHost = assertValidHost(host);
       const port = assertValidPort(options?.port ?? DEFAULT_CONNECT.port);
-      const timeoutMs = assertNonNegative(
+      const timeoutMs = assertIntInRange(
         options?.timeoutMs ?? DEFAULT_CONNECT.timeoutMs,
+        0,
+        MAX_TIMEOUT_MS,
         'timeoutMs'
       );
       return await getNative().ping(normalizedHost, {
@@ -240,12 +257,16 @@ export const Tcp = {
   ): Promise<number> {
     try {
       const id = assertConnectionId(connectionId);
-      const chunkSize = assertNonNegative(
+      const chunkSize = assertIntInRange(
         options?.chunkSize ?? DEFAULT_WRITE.chunkSize,
+        0,
+        MAX_CHUNK_SIZE,
         'chunkSize'
       );
-      const delayMs = assertNonNegative(
+      const delayMs = assertIntInRange(
         options?.delayMs ?? DEFAULT_WRITE.delayMs,
+        0,
+        MAX_DELAY_MS,
         'delayMs'
       );
       return await getNative().write(id, toArrayBuffer(data), {
@@ -260,7 +281,12 @@ export const Tcp = {
   async read(connectionId: string, timeoutMs = 1000): Promise<Uint8Array> {
     try {
       const id = assertConnectionId(connectionId);
-      const timeout = assertNonNegative(timeoutMs, 'timeoutMs');
+      const timeout = assertIntInRange(
+        timeoutMs,
+        0,
+        MAX_TIMEOUT_MS,
+        'timeoutMs'
+      );
       const buffer = await getNative().read(id, timeout);
       return new Uint8Array(buffer);
     } catch (err) {
@@ -276,9 +302,16 @@ export const Tcp = {
           : [options?.port ?? DEFAULT_SCAN.port];
       const ports = Array.from(new Set(rawPorts.map(assertValidPort)));
       // Pass `0` when omitted so native `TcpScanner` is the single source of truth for default timeout.
-      const timeoutMs = assertNonNegative(options?.timeoutMs ?? 0, 'timeoutMs');
-      const probeTimeoutMs = assertNonNegative(
+      const timeoutMs = assertIntInRange(
+        options?.timeoutMs ?? 0,
+        0,
+        MAX_SCAN_TIMEOUT_MS,
+        'timeoutMs'
+      );
+      const probeTimeoutMs = assertIntInRange(
         options?.probeTimeoutMs ?? DEFAULT_SCAN.probeTimeoutMs,
+        0,
+        MAX_PROBE_TIMEOUT_MS,
         'probeTimeoutMs'
       );
       const useMdns = options?.useMdns ?? DEFAULT_SCAN.useMdns;
@@ -290,13 +323,14 @@ export const Tcp = {
           'At least one of useMdns or useSubnetScan must be true'
         );
       }
+      const subnetPrefix = assertValidSubnetPrefix(options?.subnetPrefix ?? '');
       await getNative().startScan({
         ports,
         timeoutMs,
         probeTimeoutMs,
         useMdns,
         useSubnetScan,
-        subnetPrefix: options?.subnetPrefix?.trim() ?? '',
+        subnetPrefix,
       });
     } catch (err) {
       throw toEscposError(err);
@@ -329,16 +363,22 @@ export const Tcp = {
     try {
       const normalizedHost = assertValidHost(host);
       const port = assertValidPort(options?.port ?? DEFAULT_CONNECT.port);
-      const timeoutMs = assertNonNegative(
+      const timeoutMs = assertIntInRange(
         options?.timeoutMs ?? DEFAULT_CONNECT.timeoutMs,
+        0,
+        MAX_TIMEOUT_MS,
         'timeoutMs'
       );
-      const chunkSize = assertNonNegative(
+      const chunkSize = assertIntInRange(
         options?.write?.chunkSize ?? DEFAULT_WRITE.chunkSize,
+        0,
+        MAX_CHUNK_SIZE,
         'chunkSize'
       );
-      const delayMs = assertNonNegative(
+      const delayMs = assertIntInRange(
         options?.write?.delayMs ?? DEFAULT_WRITE.delayMs,
+        0,
+        MAX_DELAY_MS,
         'delayMs'
       );
       const payload =

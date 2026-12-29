@@ -26,7 +26,7 @@ Pod::Spec.new do |s|
     "ViokuReactNativeEscpos" => ["ios/PrivacyInfo.xcprivacy"],
   }
 
-  s.frameworks = "CoreText", "CoreGraphics"
+  s.frameworks = "CoreText", "CoreGraphics", "Network"
 
   s.vendored_frameworks = [
     "ios/Frameworks/EscposFfi.xcframework",

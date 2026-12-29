@@ -629,6 +629,11 @@ export default function App() {
                 </View>
 
                 <Text style={styles.sectionTitle}>Discovered LAN Printers</Text>
+                {tcpScan.error ? (
+                  <Text style={styles.status}>
+                    Scan warning: {formatError(tcpScan.error)}
+                  </Text>
+                ) : null}
                 {tcpScan.devices.length === 0 ? (
                   <Text style={styles.emptyText}>
                     Tap &ldquo;Scan LAN Printers&rdquo; (mDNS + /24 subnet) or

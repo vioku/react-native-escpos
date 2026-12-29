@@ -21,6 +21,10 @@
       }
     },
     "TcpManager": {
+      "ios": {
+        "language": "swift",
+        "implementationClassName": "TcpManager"
+      },
       "android": {
         "language": "kotlin",
         "implementationClassName": "TcpManager"

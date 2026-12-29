@@ -457,6 +457,16 @@ export interface TcpScanResult {
   stopScan: () => Promise<void>;
 }
 
+const IOS_LOCAL_NETWORK_DENIED_CODE = -65570;
+
+/** @internal Maps a native `scanFailed` event to a structured `EscposError`. */
+export function mapTcpScanError(code: number, reason: string): EscposError {
+  if (code === IOS_LOCAL_NETWORK_DENIED_CODE) {
+    return new EscposError('PERMISSION_DENIED', reason);
+  }
+  return new EscposError('INTERNAL_ERROR', `${reason} (code=${code})`);
+}
+
 /**
  * Manages LAN thermal printer discovery (mDNS + `/24` subnet probe) with deduplicated results.
  */
@@ -488,7 +498,7 @@ export function useTcpScan(): TcpScanResult {
       setScanning(false);
     });
     const unsubFailed = Tcp.on('scanFailed', ({ code, reason }) => {
-      setError(new EscposError('INTERNAL_ERROR', `${reason} (code=${code})`));
+      setError(mapTcpScanError(code, reason));
     });
 
     return () => {
