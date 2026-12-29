@@ -317,5 +317,18 @@ describe('Escpos ReceiptBuilder', () => {
         underline: true,
       })
     );
+
+    // Constructor options.width propagates to raster text calls
+    mockTextRenderer.renderText.mockClear();
+    await Escpos.receipt({ mode: 'raster', width: 200 }).text('Narrow').build();
+    expect(mockTextRenderer.renderText).toHaveBeenCalledWith(
+      'Narrow',
+      expect.objectContaining({ widthDots: 200 })
+    );
+
+    // Cross-platform length cap (> 65,536 UTF-16 code units) rejects before native bridge
+    await expect(Escpos.prepareText('a'.repeat(65_537))).rejects.toMatchObject({
+      code: 'INVALID_ARGUMENT',
+    });
   });
 });

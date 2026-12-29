@@ -1,6 +1,5 @@
-import { Platform } from 'react-native';
-import { NitroModules, type HybridObject } from 'react-native-nitro-modules';
 import { EscposError, toEscposError } from '../errors';
+import { createHybridAccessor } from '../native';
 import { concatBytes, toArrayBuffer } from '../transport';
 import type {
   EscposEncoder as NativeEscposEncoder,
@@ -39,37 +38,6 @@ import {
   assertIntInRange,
   validatePaper,
 } from './validation';
-
-interface NativeAccessor<T> {
-  get(): T;
-  setForTests(mock: T | null): void;
-}
-
-function createHybridAccessor<
-  T extends HybridObject<{
-    ios?: 'swift' | 'c++';
-    android?: 'kotlin' | 'c++';
-  }>,
->(hybridName: string, label: string): NativeAccessor<T> {
-  let cached: T | null = null;
-  return {
-    get(): T {
-      if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
-        throw new EscposError(
-          'UNSUPPORTED_PLATFORM',
-          `@vioku/react-native-escpos ${label} only supports Android and iOS (current platform: ${Platform.OS})`
-        );
-      }
-      if (!cached) {
-        cached = NitroModules.createHybridObject<T>(hybridName);
-      }
-      return cached;
-    },
-    setForTests(mock: T | null): void {
-      cached = mock;
-    },
-  };
-}
 
 const nativeEncoder = createHybridAccessor<NativeEscposEncoder>(
   'EscposEncoder',
@@ -582,6 +550,18 @@ export const EscposCore = {
     options?: RasterTextOptions
   ): Promise<RasterImage> {
     try {
+      if (typeof content !== 'string') {
+        throw new EscposError(
+          'INVALID_ARGUMENT',
+          'prepareText content must be a string'
+        );
+      }
+      if (content.length > 65_536) {
+        throw new EscposError(
+          'INVALID_ARGUMENT',
+          `prepareText content exceeds maximum length of 65536 UTF-16 code units (got ${content.length})`
+        );
+      }
       const paper = validatePaper(resolvePaper(options?.paper));
       const widthDots = assertIntInRange(
         options?.width ?? paper.dotsPerLine,

@@ -1,8 +1,7 @@
-import { Platform } from 'react-native';
-import { NitroModules } from 'react-native-nitro-modules';
-import { EscposError, toEscposError } from '../errors';
+import { toEscposError } from '../errors';
 import type { Encoding, QrLevel } from '../escpos/types';
 import { assertIntInRange } from '../escpos/validation';
+import { createHybridAccessor } from '../native';
 import type { TscEncoder as NativeTscEncoder } from './TscEncoder.nitro';
 
 export type TscRotation = 0 | 90 | 180 | 270;
@@ -100,25 +99,18 @@ export interface LabelSpec {
   elements: LabelElement[];
 }
 
-let cachedNative: NativeTscEncoder | null = null;
+const nativeTsc = createHybridAccessor<NativeTscEncoder>(
+  'TscEncoder',
+  'TSC encoder'
+);
 
 function getNative(): NativeTscEncoder {
-  if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
-    throw new EscposError(
-      'UNSUPPORTED_PLATFORM',
-      `@vioku/react-native-escpos TSC encoder only supports Android and iOS (current platform: ${Platform.OS})`
-    );
-  }
-  if (!cachedNative) {
-    cachedNative =
-      NitroModules.createHybridObject<NativeTscEncoder>('TscEncoder');
-  }
-  return cachedNative;
+  return nativeTsc.get();
 }
 
 /** @internal Reset or inject native TSC encoder (for unit tests). */
 export function __setTscNativeForTests(mock: NativeTscEncoder | null): void {
-  cachedNative = mock;
+  nativeTsc.setForTests(mock);
 }
 
 const B64_CHARS =

@@ -440,7 +440,9 @@ final class BleManagerTests: XCTestCase {
 
     #if targetEnvironment(simulator)
     XCTAssertFalse(try manager.isSupported())
+    XCTAssertFalse(try manager.hasPermissions())
     XCTAssertFalse(try awaitBlePromise(try manager.isEnabled()))
+    XCTAssertFalse(try awaitBlePromise(try manager.requestPermissions()))
     XCTAssertThrowsError(
       try awaitBlePromise(
         try manager.startScan(options: NativeBleScanOptions(timeoutMs: 1_000, serviceUuids: []))
@@ -452,5 +454,152 @@ final class BleManagerTests: XCTestCase {
       )
     }
     #endif
+  }
+
+  // MARK: - Stale Disconnect Tracker, Abortable Retry, & Bounded Coalesce Cap
+
+  func testStaleDidDisconnectAfterWaiterTimeoutNeverKillsFreshConnect() {
+    let peripheralId = UUID()
+    var tracker = BleDisconnectTracker()
+
+    // 1. Normal cancel with active waiter -> consumed
+    tracker.recordCancel(for: peripheralId)
+    XCTAssertTrue(
+      tracker.shouldConsumeDidDisconnect(
+        for: peripheralId,
+        hasActiveWaiter: true,
+        isConnectingActivePeripheral: false,
+        hasActivePeripheral: false
+      )
+    )
+    // Subsequent genuine disconnect on live connection -> NOT consumed
+    XCTAssertFalse(
+      tracker.shouldConsumeDidDisconnect(
+        for: peripheralId,
+        hasActiveWaiter: false,
+        isConnectingActivePeripheral: false,
+        hasActivePeripheral: true
+      )
+    )
+
+    // 2. Waiter timed out at 1.5 s (hasActiveWaiter == false), fresh connect() starts
+    // (.connecting), then late didDisconnect arrives -> MUST be consumed so new connect lives!
+    tracker.recordCancel(for: peripheralId)
+    XCTAssertTrue(
+      tracker.shouldConsumeDidDisconnect(
+        for: peripheralId,
+        hasActiveWaiter: false,
+        isConnectingActivePeripheral: true,
+        hasActivePeripheral: true
+      )
+    )
+
+    // 3. Genuine didFailToConnect during fresh connect() after timed-out cancel -> NOT swallowed!
+    tracker.recordCancel(for: peripheralId)
+    XCTAssertFalse(
+      tracker.shouldConsumeDidFailToConnect(
+        for: peripheralId,
+        hasActiveWaiter: false,
+        isConnectingActivePeripheral: true
+      )
+    )
+
+    // 4. Fresh connect succeeds (didConnect) -> clears leftover allowance so real disconnect fires
+    tracker.recordDidConnect(for: peripheralId)
+    XCTAssertFalse(
+      tracker.shouldConsumeDidDisconnect(
+        for: peripheralId,
+        hasActiveWaiter: false,
+        isConnectingActivePeripheral: false,
+        hasActivePeripheral: true
+      )
+    )
+
+    // 5. Abandoned cancel allowances expire automatically after TTL (no unbounded growth)
+    var expiringTracker = BleDisconnectTracker(ttlNs: 1_000)
+    let abandonedId = UUID()
+    expiringTracker.recordCancel(for: abandonedId, nowNs: 5_000)
+    XCTAssertEqual(expiringTracker.trackedPeripheralCount, 1)
+    // After TTL (nowNs = 6_500 > 6_000), entry is pruned and does NOT swallow a disconnect
+    XCTAssertFalse(
+      expiringTracker.shouldConsumeDidDisconnect(
+        for: abandonedId,
+        hasActiveWaiter: false,
+        isConnectingActivePeripheral: true,
+        hasActivePeripheral: true,
+        nowNs: 6_500
+      )
+    )
+    XCTAssertEqual(expiringTracker.trackedPeripheralCount, 0)
+  }
+
+  func testDisconnectSignalImmediatelyAbortsInFlightRetryBackoff() {
+    let queue = DispatchQueue(label: "com.vioku.escpos.tests.ble.abort")
+    let controller = BleConnectAbortController()
+    let startEpoch = controller.captureEpoch()
+    XCTAssertFalse(controller.isAborted(since: startEpoch))
+
+    let sem = DispatchSemaphore(value: 0)
+    var sleepResult: Bool?
+    let startedAt = DispatchTime.now()
+    Task {
+      sleepResult = await controller.sleepForRetry(delayMs: 2_000, on: queue, since: startEpoch)
+      sem.signal()
+    }
+
+    // Signal disconnect 20 ms into a 2,000 ms retry backoff -> must wake immediately with false
+    queue.asyncAfter(deadline: .now() + .milliseconds(20)) {
+      controller.signalDisconnect()
+    }
+
+    XCTAssertEqual(sem.wait(timeout: .now() + 1.0), .success)
+    let elapsedMs =
+      Int((DispatchTime.now().uptimeNanoseconds - startedAt.uptimeNanoseconds) / 1_000_000)
+    XCTAssertEqual(sleepResult, false)
+    XCTAssertTrue(controller.isAborted(since: startEpoch))
+    XCTAssertLessThan(elapsedMs, 500, "Retry sleep must abort immediately on disconnect()")
+  }
+
+  func testReadCoalesceSessionEnforcesMaxBufferCapDuringActiveCoalesce() throws {
+    let queue = DispatchQueue(label: "com.vioku.escpos.tests.read.cap")
+    let capBytes = 1_024
+    let session = ReadCoalesceSession(
+      queue: queue,
+      defaultTimeoutMs: 500,
+      coalesceMs: 50,
+      maxCoalesceTotalMs: 500,
+      maxBufferBytes: capBytes,
+      maxBufferPackets: nil
+    ) {
+      BleError.disconnected("disconnected")
+    }
+    queue.sync { session.activateOnQueue() }
+
+    let sem = DispatchSemaphore(value: 0)
+    var firstRead: Data?
+    Task {
+      firstRead = try? await session.read(timeoutMs: 500)
+      sem.signal()
+    }
+
+    // Flood 3 * 512 = 1,536 bytes rapidly during a single coalesce window -> first read caps at 1,024 B
+    queue.asyncAfter(deadline: .now() + .milliseconds(5)) {
+      session.handleIncomingBytesOnQueue(Data(repeating: 0x11, count: 512))
+      session.handleIncomingBytesOnQueue(Data(repeating: 0x22, count: 512))
+      session.handleIncomingBytesOnQueue(Data(repeating: 0x33, count: 512))
+    }
+
+    XCTAssertEqual(sem.wait(timeout: .now() + 2.0), .success)
+    XCTAssertEqual(firstRead?.count, capBytes)
+
+    // Overflow tail (512 bytes of 0x33) remains cleanly readable in the next read()
+    let sem2 = DispatchSemaphore(value: 0)
+    var secondRead: Data?
+    Task {
+      secondRead = try? await session.read(timeoutMs: 200)
+      sem2.signal()
+    }
+    XCTAssertEqual(sem2.wait(timeout: .now() + 2.0), .success)
+    XCTAssertEqual(secondRead, Data(repeating: 0x33, count: 512))
   }
 }

@@ -278,13 +278,12 @@ enum TcpValidation {
     max maxValue: Int,
     fieldName: String
   ) throws -> Int {
-    guard value.isFinite, value >= 0, value.rounded(.towardZero) == value else {
-      throw TcpError.invalidArgument(
-        "\(fieldName) must be a non-negative integer (received \(value))"
-      )
-    }
-    let clamped = min(value, Double(maxValue))
-    return Int(clamped)
+    try TransportValidation.parseNonNegativeInt(
+      value,
+      max: maxValue,
+      fieldName: fieldName,
+      makeError: TcpError.invalidArgument
+    )
   }
 
   static func validateSubnetPrefix(_ prefix: String) throws -> String {

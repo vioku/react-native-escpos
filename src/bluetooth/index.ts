@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
-import { NitroModules } from 'react-native-nitro-modules';
 import { EscposError, toEscposError } from '../errors';
+import { assertIntInRange } from '../escpos/validation';
+import { createHybridAccessor } from '../native';
 import {
   toArrayBuffer,
   type PrinterTransport,
@@ -31,29 +32,21 @@ export interface BluetoothEventMap {
   bluetoothStateChanged: { enabled: boolean };
 }
 
-let cachedNative: NativeBluetoothManager | null = null;
+const nativeBluetooth = createHybridAccessor<NativeBluetoothManager>(
+  'BluetoothManager',
+  'Bluetooth Classic (SPP) transport',
+  ['android']
+);
 
 function getNative(): NativeBluetoothManager {
-  if (Platform.OS !== 'android') {
-    throw new EscposError(
-      'UNSUPPORTED_PLATFORM',
-      `@vioku/react-native-escpos only supports Android (current platform: ${Platform.OS})`
-    );
-  }
-  if (!cachedNative) {
-    cachedNative =
-      NitroModules.createHybridObject<NativeBluetoothManager>(
-        'BluetoothManager'
-      );
-  }
-  return cachedNative;
+  return nativeBluetooth.get();
 }
 
 /** @internal Reset or inject cached native instance (for unit tests). */
 export function __setBluetoothNativeForTests(
   mock: NativeBluetoothManager | null = null
 ): void {
-  cachedNative = mock;
+  nativeBluetooth.setForTests(mock);
 }
 
 const DEFAULT_CONNECT: Required<ConnectOptions> = {
@@ -66,6 +59,21 @@ const DEFAULT_WRITE: Required<WriteOptions> = {
   chunkSize: 512,
   delayMs: 0,
 };
+
+const MAX_TIMEOUT_MS = 600_000;
+const MAX_CHUNK_SIZE = 16 * 1024 * 1024;
+const MAX_DELAY_MS = 60_000;
+
+function assertAddress(address: string): string {
+  const trimmed = address.trim();
+  if (!trimmed) {
+    throw new EscposError(
+      'INVALID_ARGUMENT',
+      'Bluetooth address must not be empty'
+    );
+  }
+  return trimmed;
+}
 
 export const Bluetooth = {
   isSupported(): boolean {
@@ -143,8 +151,15 @@ export const Bluetooth = {
     options?: ConnectOptions
   ): Promise<PrinterDevice> {
     try {
-      return await getNative().connect(address, {
-        timeoutMs: options?.timeoutMs ?? DEFAULT_CONNECT.timeoutMs,
+      const normalizedAddress = assertAddress(address);
+      const timeoutMs = assertIntInRange(
+        options?.timeoutMs ?? DEFAULT_CONNECT.timeoutMs,
+        0,
+        MAX_TIMEOUT_MS,
+        'timeoutMs'
+      );
+      return await getNative().connect(normalizedAddress, {
+        timeoutMs,
         insecure: options?.insecure ?? DEFAULT_CONNECT.insecure,
         autoRetry: options?.autoRetry ?? DEFAULT_CONNECT.autoRetry,
       });
@@ -163,7 +178,8 @@ export const Bluetooth = {
 
   async unpair(address: string): Promise<void> {
     try {
-      await getNative().unpair(address);
+      const normalizedAddress = assertAddress(address);
+      await getNative().unpair(normalizedAddress);
     } catch (err) {
       throw toEscposError(err);
     }
@@ -179,9 +195,21 @@ export const Bluetooth = {
 
   async write(data: Uint8Array, options?: WriteOptions): Promise<number> {
     try {
+      const chunkSize = assertIntInRange(
+        options?.chunkSize ?? DEFAULT_WRITE.chunkSize,
+        0,
+        MAX_CHUNK_SIZE,
+        'chunkSize'
+      );
+      const delayMs = assertIntInRange(
+        options?.delayMs ?? DEFAULT_WRITE.delayMs,
+        0,
+        MAX_DELAY_MS,
+        'delayMs'
+      );
       return await getNative().write(toArrayBuffer(data), {
-        chunkSize: options?.chunkSize ?? DEFAULT_WRITE.chunkSize,
-        delayMs: options?.delayMs ?? DEFAULT_WRITE.delayMs,
+        chunkSize,
+        delayMs,
       });
     } catch (err) {
       throw toEscposError(err, 'WRITE_FAILED');
@@ -190,7 +218,13 @@ export const Bluetooth = {
 
   async read(timeoutMs = 1000): Promise<Uint8Array> {
     try {
-      const buffer = await getNative().read(timeoutMs);
+      const timeout = assertIntInRange(
+        timeoutMs,
+        0,
+        MAX_TIMEOUT_MS,
+        'timeoutMs'
+      );
+      const buffer = await getNative().read(timeout);
       return new Uint8Array(buffer);
     } catch (err) {
       throw toEscposError(err, 'DISCONNECTED');

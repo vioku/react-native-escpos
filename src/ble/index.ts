@@ -1,8 +1,8 @@
 import { Platform } from 'react-native';
-import { NitroModules } from 'react-native-nitro-modules';
 import { Bluetooth } from '../bluetooth';
 import { EscposError, toEscposError } from '../errors';
 import { assertIntInRange } from '../escpos/validation';
+import { createHybridAccessor } from '../native';
 import {
   toArrayBuffer,
   type PrinterTransport,
@@ -47,27 +47,20 @@ export interface BleEventMap {
   bluetoothStateChanged: { enabled: boolean };
 }
 
-let cachedNative: NativeBleManager | null = null;
+const nativeBle = createHybridAccessor<NativeBleManager>(
+  'BleManager',
+  'BLE transport'
+);
 
 function getNative(): NativeBleManager {
-  if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
-    throw new EscposError(
-      'UNSUPPORTED_PLATFORM',
-      `@vioku/react-native-escpos BLE transport only supports Android and iOS (current platform: ${Platform.OS})`
-    );
-  }
-  if (!cachedNative) {
-    cachedNative =
-      NitroModules.createHybridObject<NativeBleManager>('BleManager');
-  }
-  return cachedNative;
+  return nativeBle.get();
 }
 
 /** @internal Reset or inject cached native BLE instance (for unit tests). */
 export function __setBleNativeForTests(
   mock: NativeBleManager | null = null
 ): void {
-  cachedNative = mock;
+  nativeBle.setForTests(mock);
 }
 
 const DEFAULT_SCAN: Required<BleScanOptions> = {

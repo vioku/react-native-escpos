@@ -99,10 +99,12 @@ final class BleConnection: @unchecked Sendable {
   private var prefersWriteWithoutResponse = true
   private var disconnectNotified = false
 
-  // Tracks in-flight `cancelPeripheralConnection` calls so `disconnectAndWait()` waits for
-  // CoreBluetooth's `didDisconnectPeripheral` (bounded 1.5 s) and stale disconnect callbacks
-  // can never terminate a subsequent fresh `connect()` to the same `CBPeripheral`.
-  private var cancellingPeripheralIds = Set<UUID>()
+  // Tracks pending `cancelPeripheralConnection` acknowledgements per peripheral UUID.
+  // Crucially, `staleDisconnectAllowance` is NOT cleared when the 1.5 s waiter timer expires:
+  // if a fresh `connect()` to the same `CBPeripheral` starts and a late `didDisconnectPeripheral`
+  // from the old cancel arrives while still `.connecting`, it is absorbed instead of killing
+  // the new connection. Once `didConnect` succeeds for the new connection, the allowance is cleared.
+  private var disconnectTracker = BleDisconnectTracker()
   private var disconnectWaiters: [UUID: (timer: DispatchSourceTimer, continuations: [CheckedContinuation<Void, Never>])] = [:]
 
   init(
@@ -184,10 +186,19 @@ final class BleConnection: @unchecked Sendable {
         connectTimer = BleTimer.makeOneShot(on: queue, delayMs: config.timeoutMs) { [weak self] in
           guard let self else { return }
           guard self.state != .connected && self.state != .disconnected else { return }
-          let phase =
-            self.state == .connecting
-            ? "connecting to"
-            : "discovering BLE services for"
+          let phase: String
+          switch self.state {
+          case .connecting:
+            phase = "connecting to"
+          case .discoveringServices:
+            phase = "discovering BLE services for"
+          case .discoveringCharacteristics:
+            phase = "discovering BLE characteristics for"
+          case .enablingNotifications:
+            phase = "enabling BLE notifications for"
+          default:
+            phase = "connecting to"
+          }
           let err = BleError.connectionTimeout(
             "Timed out \(phase) BLE printer \(address) after \(config.timeoutMs)ms"
           )
@@ -225,7 +236,7 @@ final class BleConnection: @unchecked Sendable {
         let peripheralId = peripheral.identifier
 
         if needsAsyncCancel, let central {
-          cancellingPeripheralIds.insert(peripheralId)
+          disconnectTracker.recordCancel(for: peripheralId)
           if var existing = disconnectWaiters[peripheralId] {
             existing.continuations.append(continuation)
             disconnectWaiters[peripheralId] = existing
@@ -234,7 +245,9 @@ final class BleConnection: @unchecked Sendable {
               on: queue,
               delayMs: BleConstants.disconnectTimeoutMs
             ) { [weak self] in
-              self?.completeDisconnectWaitersOnQueue(for: peripheralId)
+              // Waiter timed out: resume callers, but keep `disconnectTracker` allowance intact
+              // so a late `didDisconnectPeripheral` cannot kill a subsequent fresh `connect()`.
+              self?.resumeDisconnectWaitersOnQueue(for: peripheralId)
             }
             disconnectWaiters[peripheralId] = (timer, [continuation])
           }
@@ -265,7 +278,7 @@ final class BleConnection: @unchecked Sendable {
       )
       let allWaiters = disconnectWaiters
       disconnectWaiters.removeAll()
-      cancellingPeripheralIds.removeAll()
+      disconnectTracker.reset()
       for (_, entry) in allWaiters {
         entry.timer.cancel()
         for cont in entry.continuations {
@@ -291,6 +304,8 @@ final class BleConnection: @unchecked Sendable {
     guard peripheral === activePeripheral, state == .connecting, let config = activeConfig else {
       return
     }
+    // New connection succeeded: any subsequent `didDisconnect` belongs to this live connection.
+    disconnectTracker.recordDidConnect(for: peripheral.identifier)
     state = .discoveringServices
     // Discover all services when an explicit cross-service notifyCharacteristicUuid is specified.
     let serviceFilter: [CBUUID]? =
@@ -299,8 +314,13 @@ final class BleConnection: @unchecked Sendable {
   }
 
   func handleDidFailToConnectOnQueue(_ peripheral: CBPeripheral, error: Error?) {
-    if cancellingPeripheralIds.contains(peripheral.identifier) {
-      completeDisconnectWaitersOnQueue(for: peripheral.identifier)
+    let hasActiveWaiter = disconnectWaiters[peripheral.identifier] != nil
+    if disconnectTracker.shouldConsumeDidFailToConnect(
+      for: peripheral.identifier,
+      hasActiveWaiter: hasActiveWaiter,
+      isConnectingActivePeripheral: (peripheral === activePeripheral && state == .connecting)
+    ) {
+      resumeDisconnectWaitersOnQueue(for: peripheral.identifier)
       return
     }
     guard peripheral === activePeripheral else { return }
@@ -311,11 +331,18 @@ final class BleConnection: @unchecked Sendable {
   }
 
   func handleDidDisconnectOnQueue(_ peripheral: CBPeripheral, error: Error?) {
-    if cancellingPeripheralIds.contains(peripheral.identifier) {
-      completeDisconnectWaitersOnQueue(for: peripheral.identifier)
+    let isActive = (peripheral === activePeripheral)
+    let hasActiveWaiter = disconnectWaiters[peripheral.identifier] != nil
+    if disconnectTracker.shouldConsumeDidDisconnect(
+      for: peripheral.identifier,
+      hasActiveWaiter: hasActiveWaiter,
+      isConnectingActivePeripheral: (isActive && state == .connecting),
+      hasActivePeripheral: isActive
+    ) {
+      resumeDisconnectWaitersOnQueue(for: peripheral.identifier)
       return
     }
-    guard peripheral === activePeripheral else { return }
+    guard isActive else { return }
     if connectContinuation != nil {
       let detail = error?.localizedDescription ?? "Disconnected during BLE setup"
       failConnectOnQueue(
@@ -330,8 +357,7 @@ final class BleConnection: @unchecked Sendable {
     )
   }
 
-  private func completeDisconnectWaitersOnQueue(for peripheralId: UUID) {
-    cancellingPeripheralIds.remove(peripheralId)
+  private func resumeDisconnectWaitersOnQueue(for peripheralId: UUID) {
     guard let entry = disconnectWaiters.removeValue(forKey: peripheralId) else { return }
     entry.timer.cancel()
     for cont in entry.continuations {
@@ -631,6 +657,7 @@ final class BleConnection: @unchecked Sendable {
       if cancelPeripheral, let central, central.state == .poweredOn,
          peripheral.state == .connected || peripheral.state == .connecting
       {
+        disconnectTracker.recordCancel(for: peripheral.identifier)
         central.cancelPeripheralConnection(peripheral)
       }
     }

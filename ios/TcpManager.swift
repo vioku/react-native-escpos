@@ -294,7 +294,7 @@ final class TcpManager: HybridTcpManagerSpec, @unchecked Sendable {
     options: NativeWriteOptions
   ) throws -> Promise<Double> {
     // Copy JS-backed ArrayBuffer synchronously on the JS thread before dispatching async.
-    let payload = Self.copyBytes(from: data)
+    let payload = TransportBytes.copyBytes(from: data)
     let rawChunkSize = options.chunkSize
     let rawDelayMs = options.delayMs
     let id = connectionId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -327,7 +327,7 @@ final class TcpManager: HybridTcpManagerSpec, @unchecked Sendable {
     writeOptions: NativeWriteOptions
   ) throws -> Promise<Double> {
     // Copy JS-backed ArrayBuffer and C++ option fields synchronously before async dispatch.
-    let payload = Self.copyBytes(from: data)
+    let payload = TransportBytes.copyBytes(from: data)
     let rawPort = connectOptions.port
     let rawTimeoutMs = connectOptions.timeoutMs
     let keepAlive = connectOptions.keepAlive
@@ -381,7 +381,7 @@ final class TcpManager: HybridTcpManagerSpec, @unchecked Sendable {
           throw TcpError.disconnected("TCP printer \(id) is not connected")
         }
         let bytes = try await conn.read(timeoutMs: parsedTimeout)
-        return Self.makeArrayBuffer(from: bytes)
+        return TransportBytes.makeArrayBuffer(from: bytes)
       } catch let error as TcpError {
         throw error.toRuntimeError()
       } catch {
@@ -467,25 +467,5 @@ final class TcpManager: HybridTcpManagerSpec, @unchecked Sendable {
     callback: @escaping (_ id: String, _ host: String, _ port: Double, _ reason: String) -> Void
   ) throws -> () -> Void {
     connectionFailedListeners.add(callback)
-  }
-
-  // MARK: - ArrayBuffer Conversion Helpers
-
-  private static func copyBytes(from buffer: ArrayBuffer) -> Data {
-    guard buffer.size > 0 else { return Data() }
-    return Data(bytes: buffer.data, count: buffer.size)
-  }
-
-  private static func makeArrayBuffer(from data: Data) -> ArrayBuffer {
-    guard !data.isEmpty else {
-      return ArrayBuffer.allocate(size: 0)
-    }
-    let buffer = ArrayBuffer.allocate(size: data.count)
-    data.withUnsafeBytes { raw in
-      if let base = raw.baseAddress {
-        memcpy(buffer.data, base, data.count)
-      }
-    }
-    return buffer
   }
 }

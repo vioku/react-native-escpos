@@ -7,6 +7,8 @@ import {
   jest,
 } from '@jest/globals';
 import { Platform } from 'react-native';
+import { Bluetooth, __setBluetoothNativeForTests } from '../bluetooth';
+import type { BluetoothManager as NativeBluetoothManager } from '../bluetooth/BluetoothManager.nitro';
 import { Escpos, __setEscposNativeForTests } from '../escpos';
 import type { EscposEncoder as NativeEscposEncoder } from '../escpos/EscposEncoder.nitro';
 import { createPrinter } from '../printer';
@@ -57,5 +59,46 @@ describe('createPrinter with MockTransport', () => {
 
     await printer.disconnect();
     expect(transport.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('validates Bluetooth SPP address and numeric options consistently', async () => {
+    const mockBt = {
+      connect: jest.fn(async (address: string) => ({
+        name: 'SPP',
+        address,
+        bonded: true,
+        connected: true,
+      })),
+      unpair: jest.fn(async () => {}),
+      write: jest.fn(async (data: ArrayBuffer) => data.byteLength),
+      read: jest.fn(async () => new Uint8Array([0x12]).buffer),
+    } as unknown as NativeBluetoothManager;
+    __setBluetoothNativeForTests(mockBt);
+
+    try {
+      await expect(Bluetooth.connect('   ')).rejects.toMatchObject({
+        code: 'INVALID_ARGUMENT',
+      });
+      await expect(
+        Bluetooth.connect('AA:BB:CC:DD:EE:FF', { timeoutMs: -1 })
+      ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      await expect(
+        Bluetooth.connect('AA:BB:CC:DD:EE:FF', { timeoutMs: 12.5 })
+      ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      await expect(
+        Bluetooth.write(new Uint8Array([1]), { chunkSize: -5 })
+      ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      await expect(
+        Bluetooth.write(new Uint8Array([1]), { delayMs: 60_001 })
+      ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+      await expect(Bluetooth.read(1.5)).rejects.toMatchObject({
+        code: 'INVALID_ARGUMENT',
+      });
+      await expect(Bluetooth.unpair(' ')).rejects.toMatchObject({
+        code: 'INVALID_ARGUMENT',
+      });
+    } finally {
+      __setBluetoothNativeForTests(null);
+    }
   });
 });

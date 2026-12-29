@@ -35,25 +35,11 @@ final class TcpConnection: @unchecked Sendable {
     let continuation: CheckedContinuation<Int, Error>
   }
 
-  private final class PendingRead {
-    let waitMs: Int
-    let continuation: CheckedContinuation<Data, Error>
-    var collected = Data()
-    var waitTimer: DispatchWorkItem?
-    var coalesceTimer: DispatchWorkItem?
-    var coalesceDeadline: DispatchTime?
-    var finished = false
-
-    init(waitMs: Int, continuation: CheckedContinuation<Data, Error>) {
-      self.waitMs = waitMs
-      self.continuation = continuation
-    }
-  }
-
   private let queue: DispatchQueue
   private let callbackQueue: DispatchQueue
   private let stateLock = TcpUnfairLock()
   private let onDisconnectedHandler: @Sendable (TcpConnection) -> Void
+  private let readSession: ReadCoalesceSession
 
   // Synchronized via `stateLock` for lock-free/non-blocking `isConnected()` checks.
   private var connectedFlag = false
@@ -65,10 +51,6 @@ final class TcpConnection: @unchecked Sendable {
   private var connectTimeoutWork: DispatchWorkItem?
   private var disconnectedNotified = false
   private var eofReached = false
-
-  private var receiveBuffer = Data()
-  private var activeRead: PendingRead?
-  private var queuedReads: [PendingRead] = []
 
   private var activeWrite: PendingWrite?
   private var writeDelayWork: DispatchWorkItem?
@@ -87,9 +69,21 @@ final class TcpConnection: @unchecked Sendable {
     self.address = address
     self.name = name
     self.source = source
-    self.queue = DispatchQueue(label: "com.vioku.escpos.tcp.\(address.id)", qos: .userInitiated)
+    let ioQueue = DispatchQueue(label: "com.vioku.escpos.tcp.\(address.id)", qos: .userInitiated)
+    self.queue = ioQueue
     self.callbackQueue = callbackQueue
     self.onDisconnectedHandler = onDisconnected
+    let addressId = address.id
+    self.readSession = ReadCoalesceSession(
+      queue: ioQueue,
+      defaultTimeoutMs: TcpConstants.defaultReadTimeoutMs,
+      coalesceMs: TcpConstants.readCoalesceMs,
+      maxCoalesceTotalMs: TcpConstants.maxReadCoalesceTotalMs,
+      maxBufferBytes: TcpConstants.maxReceiveBufferBytes,
+      maxBufferPackets: nil
+    ) {
+      TcpError.disconnected("TCP printer \(addressId) is not connected")
+    }
   }
 
   func isConnected() -> Bool {
@@ -128,8 +122,8 @@ final class TcpConnection: @unchecked Sendable {
         nwConnection = conn
         connectContinuation = continuation
         eofReached = false
+        readSession.resetBufferOnQueue()
         disconnectedNotified = false
-        receiveBuffer.removeAll(keepingCapacity: false)
 
         let timeoutWork = DispatchWorkItem { [weak self, weak conn] in
           guard let self, let conn, self.nwConnection === conn, self.state == .connecting else {
@@ -171,6 +165,7 @@ final class TcpConnection: @unchecked Sendable {
       connectTimeoutWork = nil
       state = .connected
       setConnectedFlag(true)
+      readSession.activateOnQueue()
 
       let cont = connectContinuation
       connectContinuation = nil
@@ -267,17 +262,7 @@ final class TcpConnection: @unchecked Sendable {
   }
 
   private func handleIncomingBytesOnQueue(_ chunk: Data) {
-    if let currentRead = activeRead, !currentRead.finished {
-      currentRead.collected.append(chunk)
-      scheduleCoalesceOnQueue(for: currentRead)
-      return
-    }
-
-    receiveBuffer.append(chunk)
-    if receiveBuffer.count > TcpConstants.maxReceiveBufferBytes {
-      let overflow = receiveBuffer.count - TcpConstants.maxReceiveBufferBytes
-      receiveBuffer.removeFirst(overflow)
-    }
+    readSession.handleIncomingBytesOnQueue(chunk)
   }
 
   // MARK: - Serialized Write
@@ -405,105 +390,10 @@ final class TcpConnection: @unchecked Sendable {
     }
   }
 
-  // MARK: - Two-Way Read with Multi-Packet Coalescing
+  // MARK: - Two-Way Read with Multi-Packet Coalescing (Bounded 64 KB)
 
   func read(timeoutMs: Int) async throws -> Data {
-    let waitMs = timeoutMs > 0 ? timeoutMs : TcpConstants.defaultReadTimeoutMs
-    return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
-      queue.async { [self] in
-        let request = PendingRead(waitMs: waitMs, continuation: continuation)
-        queuedReads.append(request)
-        if activeRead == nil {
-          pumpNextReadOnQueue()
-        }
-      }
-    }
-  }
-
-  private func pumpNextReadOnQueue() {
-    guard activeRead == nil, !queuedReads.isEmpty else { return }
-    let request = queuedReads.removeFirst()
-
-    if !receiveBuffer.isEmpty {
-      request.collected = receiveBuffer
-      receiveBuffer.removeAll(keepingCapacity: true)
-      if eofReached || state != .connected {
-        request.finished = true
-        request.continuation.resume(returning: request.collected)
-        pumpNextReadOnQueue()
-        return
-      }
-      activeRead = request
-      scheduleCoalesceOnQueue(for: request)
-      return
-    }
-
-    guard state == .connected, !eofReached else {
-      request.finished = true
-      request.continuation.resume(
-        throwing: TcpError.disconnected("TCP printer \(address.id) is not connected")
-      )
-      pumpNextReadOnQueue()
-      return
-    }
-
-    activeRead = request
-    let waitWork = DispatchWorkItem { [weak self, weak request] in
-      guard let self, let request, self.activeRead === request, !request.finished else { return }
-      // Timeout with 0 bytes returns empty Data (Android parity).
-      self.finishActiveReadOnQueue(.success(request.collected))
-      self.pumpNextReadOnQueue()
-    }
-    request.waitTimer = waitWork
-    queue.asyncAfter(deadline: .now() + .milliseconds(request.waitMs), execute: waitWork)
-  }
-
-  private func scheduleCoalesceOnQueue(for request: PendingRead) {
-    request.waitTimer?.cancel()
-    request.waitTimer = nil
-    request.coalesceTimer?.cancel()
-
-    let now = DispatchTime.now()
-    let totalCoalesceMs = max(
-      TcpConstants.readCoalesceMs,
-      min(request.waitMs, TcpConstants.maxReadCoalesceTotalMs)
-    )
-    let deadline: DispatchTime
-    if let existing = request.coalesceDeadline {
-      deadline = existing
-    } else {
-      deadline = now + .milliseconds(totalCoalesceMs)
-      request.coalesceDeadline = deadline
-    }
-
-    let remainingNs = deadline.uptimeNanoseconds > now.uptimeNanoseconds
-      ? deadline.uptimeNanoseconds - now.uptimeNanoseconds
-      : 0
-    if remainingNs == 0 {
-      finishActiveReadOnQueue(.success(request.collected))
-      pumpNextReadOnQueue()
-      return
-    }
-
-    let stepNs = min(UInt64(TcpConstants.readCoalesceMs) * 1_000_000, remainingNs)
-    let coalesceWork = DispatchWorkItem { [weak self, weak request] in
-      guard let self, let request, self.activeRead === request, !request.finished else { return }
-      self.finishActiveReadOnQueue(.success(request.collected))
-      self.pumpNextReadOnQueue()
-    }
-    request.coalesceTimer = coalesceWork
-    queue.asyncAfter(deadline: now + .nanoseconds(Int(stepNs)), execute: coalesceWork)
-  }
-
-  private func finishActiveReadOnQueue(_ result: Result<Data, Error>) {
-    guard let current = activeRead, !current.finished else { return }
-    current.finished = true
-    current.waitTimer?.cancel()
-    current.waitTimer = nil
-    current.coalesceTimer?.cancel()
-    current.coalesceTimer = nil
-    activeRead = nil
-    current.continuation.resume(with: result)
+    try await readSession.read(timeoutMs: timeoutMs)
   }
 
   // MARK: - Disconnect & Shutdown
@@ -570,21 +460,7 @@ final class TcpConnection: @unchecked Sendable {
     finishActiveWriteOnQueue(.failure(err))
     failAllQueuedWritesOnQueue(err)
 
-    if let currentRead = activeRead, !currentRead.finished {
-      if !currentRead.collected.isEmpty {
-        finishActiveReadOnQueue(.success(currentRead.collected))
-      } else {
-        finishActiveReadOnQueue(.failure(err))
-      }
-    }
-    let pendingReads = queuedReads
-    queuedReads.removeAll()
-    for readReq in pendingReads {
-      if !readReq.finished {
-        readReq.finished = true
-        readReq.continuation.resume(throwing: err)
-      }
-    }
+    readSession.deactivateOnQueue(error: err, clearBuffer: keepOpenForReconnect)
 
     if notify && wasConnected && !disconnectedNotified {
       disconnectedNotified = true

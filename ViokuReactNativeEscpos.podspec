@@ -36,6 +36,11 @@ Pod::Spec.new do |s|
   if File.exist?(autolinking_rb)
     load autolinking_rb
     add_nitrogen_files(s)
+  else
+    raise Pod::Informative,
+      "[ViokuReactNativeEscpos] Missing generated Nitrogen bindings at #{autolinking_rb}. " \
+      "If installing from a raw git clone, run `yarn nitrogen` (or `yarn prepare`) first; " \
+      "published npm tarballs already include generated files."
   end
 
   if defined?(install_modules_dependencies)

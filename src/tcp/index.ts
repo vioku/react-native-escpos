@@ -1,8 +1,8 @@
 import { Platform } from 'react-native';
-import { NitroModules } from 'react-native-nitro-modules';
 import { EscposError, toEscposError } from '../errors';
 import { ReceiptBuilder } from '../escpos/receipt';
 import { assertIntInRange } from '../escpos/validation';
+import { createHybridAccessor } from '../native';
 import {
   toArrayBuffer,
   type PrinterTransport,
@@ -67,27 +67,20 @@ export interface TcpEventMap {
   connectionFailed: { id: string; host: string; port: number; reason: string };
 }
 
-let cachedNative: NativeTcpManager | null = null;
+const nativeTcp = createHybridAccessor<NativeTcpManager>(
+  'TcpManager',
+  'TCP transport'
+);
 
 function getNative(): NativeTcpManager {
-  if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
-    throw new EscposError(
-      'UNSUPPORTED_PLATFORM',
-      `@vioku/react-native-escpos TCP transport only supports Android and iOS (current platform: ${Platform.OS})`
-    );
-  }
-  if (!cachedNative) {
-    cachedNative =
-      NitroModules.createHybridObject<NativeTcpManager>('TcpManager');
-  }
-  return cachedNative;
+  return nativeTcp.get();
 }
 
 /** @internal Reset or inject cached native TCP instance (for unit tests). */
 export function __setTcpNativeForTests(
   mock: NativeTcpManager | null = null
 ): void {
-  cachedNative = mock;
+  nativeTcp.setForTests(mock);
 }
 
 const DEFAULT_CONNECT: Required<TcpConnectOptions> = {

@@ -22,6 +22,7 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
   )
   private let lock = BleLock()
   private let connectGate = BleAsyncGate()
+  private let connectAbort = BleConnectAbortController()
 
   // Event listener registries.
   private let deviceFoundListeners = BleListenerRegistry<(NativeBleDevice) -> Void>()
@@ -97,6 +98,8 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
     }
     guard shouldCleanup else { return }
 
+    connectAbort.signalDisconnect()
+
     queue.async { [self] in
       stopScanOnQueue(notify: false)
       let waiters = stateWaiters
@@ -156,13 +159,20 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
   }
 
   func hasPermissions() throws -> Bool {
+    #if targetEnvironment(simulator)
+    return false
+    #else
     guard BlePermissionHelpers.hasBluetoothUsageDescription() else {
       return false
     }
     return CBManager.authorization == .allowedAlways
+    #endif
   }
 
   func requestPermissions() throws -> Promise<Bool> {
+    #if targetEnvironment(simulator)
+    return Promise.async { false }
+    #else
     return Promise.async { [self] in
       do {
         try checkNotShutdown()
@@ -190,6 +200,7 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
         )
       }
     }
+    #endif
   }
 
   // MARK: - Scanning
@@ -314,12 +325,16 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
           autoRetry: autoRetry
         )
 
+        let startEpoch = connectAbort.captureEpoch()
         let central = try await requirePoweredOnCentral()
 
         await connectGate.acquire("ble")
         defer { connectGate.release("ble") }
 
         try checkNotShutdown()
+        if connectAbort.isAborted(since: startEpoch) {
+          throw BleError.disconnected("BLE connection cancelled by disconnect()")
+        }
 
         // Ensure any previously active connection finishes cancelling before connecting again.
         if connection.currentDeviceSnapshot() != nil {
@@ -364,6 +379,9 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
 
         for attempt in 1...maxAttempts {
           try checkNotShutdown()
+          if connectAbort.isAborted(since: startEpoch) {
+            throw BleError.disconnected("BLE connection cancelled by disconnect()")
+          }
           do {
             let snapshot = try await connection.connect(
               central: central,
@@ -373,12 +391,20 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
               rssi: resolved.rssi,
               config: config
             )
+            if connectAbort.isAborted(since: startEpoch) {
+              await connection.disconnectAndWait()
+              throw BleError.disconnected("BLE connection cancelled by disconnect()")
+            }
             let nativeDevice = snapshot.toNative()
             for listener in connectedListeners.snapshot() {
               listener(nativeDevice)
             }
             return nativeDevice
           } catch {
+            if connectAbort.isAborted(since: startEpoch) {
+              await connection.disconnectAndWait()
+              throw BleError.disconnected("BLE connection cancelled by disconnect()")
+            }
             lastError = error
             let shouldRetry: Bool =
               if case .connectionFailed = (error as? BleError) {
@@ -389,7 +415,14 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
 
             if shouldRetry {
               await connection.disconnectAndWait()
-              try? await Task.sleep(nanoseconds: BleConstants.autoRetryDelayNs)
+              let completedBackoff = await connectAbort.sleepForRetry(
+                delayMs: Int(BleConstants.autoRetryDelayNs / 1_000_000),
+                on: queue,
+                since: startEpoch
+              )
+              if !completedBackoff || connectAbort.isAborted(since: startEpoch) {
+                throw BleError.disconnected("BLE connection cancelled by disconnect()")
+              }
               continue
             }
 
@@ -418,6 +451,7 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
   }
 
   func disconnect() throws -> Promise<Void> {
+    connectAbort.signalDisconnect()
     return Promise.async { [self] in
       await connection.disconnectAndWait()
     }
@@ -440,7 +474,7 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
 
   func write(data: ArrayBuffer, options: NativeWriteOptions) throws -> Promise<Double> {
     // Copy JS-backed ArrayBuffer synchronously on the JS thread before dispatching async.
-    let payload = Self.copyBytes(from: data)
+    let payload = TransportBytes.copyBytes(from: data)
     let rawChunkSize = options.chunkSize
     let rawDelayMs = options.delayMs
 
@@ -471,7 +505,7 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
           fieldName: "timeoutMs"
         )
         let bytes = try await connection.read(timeoutMs: timeout)
-        return Self.makeArrayBuffer(from: bytes)
+        return TransportBytes.makeArrayBuffer(from: bytes)
       } catch let error as BleError {
         throw error.toRuntimeError()
       } catch {
@@ -726,26 +760,6 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
 
   fileprivate func handleDidDisconnectOnQueue(_ peripheral: CBPeripheral, error: Error?) {
     connection.handleDidDisconnectOnQueue(peripheral, error: error)
-  }
-
-  // MARK: - ArrayBuffer Conversion Helpers
-
-  private static func copyBytes(from buffer: ArrayBuffer) -> Data {
-    guard buffer.size > 0 else { return Data() }
-    return Data(bytes: buffer.data, count: buffer.size)
-  }
-
-  private static func makeArrayBuffer(from data: Data) -> ArrayBuffer {
-    guard !data.isEmpty else {
-      return ArrayBuffer.allocate(size: 0)
-    }
-    let buffer = ArrayBuffer.allocate(size: data.count)
-    data.withUnsafeBytes { raw in
-      if let base = raw.baseAddress {
-        memcpy(buffer.data, base, data.count)
-      }
-    }
-    return buffer
   }
 }
 

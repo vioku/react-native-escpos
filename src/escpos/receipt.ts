@@ -79,6 +79,7 @@ export class ReceiptBuilder {
         mode: options?.mode,
         fontSize: options?.fontSize,
         lineSpacing: options?.lineSpacing,
+        width: options?.width,
       },
     ];
 

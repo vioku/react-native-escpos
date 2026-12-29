@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
-import { NitroModules } from 'react-native-nitro-modules';
 import { EscposError, toEscposError } from '../errors';
+import { assertIntInRange } from '../escpos/validation';
+import { createHybridAccessor } from '../native';
 import {
   toArrayBuffer,
   type PrinterTransport,
@@ -39,27 +40,21 @@ export interface UsbEventMap {
   connectionFailed: { id: string; reason: string };
 }
 
-let cachedNative: NativeUsbManager | null = null;
+const nativeUsb = createHybridAccessor<NativeUsbManager>(
+  'UsbManager',
+  'USB Host transport',
+  ['android']
+);
 
 function getNative(): NativeUsbManager {
-  if (Platform.OS !== 'android') {
-    throw new EscposError(
-      'UNSUPPORTED_PLATFORM',
-      `@vioku/react-native-escpos only supports Android (current platform: ${Platform.OS})`
-    );
-  }
-  if (!cachedNative) {
-    cachedNative =
-      NitroModules.createHybridObject<NativeUsbManager>('UsbManager');
-  }
-  return cachedNative;
+  return nativeUsb.get();
 }
 
 /** @internal Reset or inject cached native USB instance (for unit tests). */
 export function __setUsbNativeForTests(
   mock: NativeUsbManager | null = null
 ): void {
-  cachedNative = mock;
+  nativeUsb.setForTests(mock);
 }
 
 const DEFAULT_CONNECT: Required<UsbConnectOptions> = {
@@ -81,16 +76,6 @@ function assertDeviceId(deviceId: string): string {
     throw new EscposError('INVALID_ARGUMENT', 'USB deviceId must not be empty');
   }
   return trimmed;
-}
-
-function assertNonNegative(value: number, fieldName: string): number {
-  if (!Number.isFinite(value) || value < 0) {
-    throw new EscposError(
-      'INVALID_ARGUMENT',
-      `${fieldName} must be a non-negative number (received ${value})`
-    );
-  }
-  return value;
 }
 
 function assertInterfaceIndex(index: number): number {
@@ -144,7 +129,7 @@ export const Usb = {
   ): Promise<boolean> {
     try {
       const id = assertDeviceId(deviceId);
-      const timeout = assertNonNegative(timeoutMs, 'timeoutMs');
+      const timeout = assertIntInRange(timeoutMs, 0, 600_000, 'timeoutMs');
       return await getNative().requestPermission(id, timeout);
     } catch (err) {
       throw toEscposError(err, 'PERMISSION_DENIED');
@@ -157,12 +142,16 @@ export const Usb = {
   ): Promise<UsbDevice> {
     try {
       const id = assertDeviceId(deviceId);
-      const permissionTimeoutMs = assertNonNegative(
+      const permissionTimeoutMs = assertIntInRange(
         options?.permissionTimeoutMs ?? DEFAULT_CONNECT.permissionTimeoutMs,
+        0,
+        600_000,
         'permissionTimeoutMs'
       );
-      const timeoutMs = assertNonNegative(
+      const timeoutMs = assertIntInRange(
         options?.timeoutMs ?? DEFAULT_CONNECT.timeoutMs,
+        0,
+        600_000,
         'timeoutMs'
       );
       const interfaceIndex = assertInterfaceIndex(
@@ -209,12 +198,16 @@ export const Usb = {
   ): Promise<number> {
     try {
       const id = assertDeviceId(deviceId);
-      const chunkSize = assertNonNegative(
+      const chunkSize = assertIntInRange(
         options?.chunkSize ?? DEFAULT_WRITE.chunkSize,
+        0,
+        16 * 1024 * 1024,
         'chunkSize'
       );
-      const delayMs = assertNonNegative(
+      const delayMs = assertIntInRange(
         options?.delayMs ?? DEFAULT_WRITE.delayMs,
+        0,
+        60_000,
         'delayMs'
       );
       return await getNative().write(id, toArrayBuffer(data), {
@@ -229,7 +222,7 @@ export const Usb = {
   async read(deviceId: string, timeoutMs = 1000): Promise<Uint8Array> {
     try {
       const id = assertDeviceId(deviceId);
-      const timeout = assertNonNegative(timeoutMs, 'timeoutMs');
+      const timeout = assertIntInRange(timeoutMs, 0, 600_000, 'timeoutMs');
       const buffer = await getNative().read(id, timeout);
       return new Uint8Array(buffer);
     } catch (err) {

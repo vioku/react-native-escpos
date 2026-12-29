@@ -245,12 +245,12 @@ enum BleValidation {
     max maxValue: Int,
     fieldName: String
   ) throws -> Int {
-    guard value.isFinite, value >= 0, value.rounded(.towardZero) == value else {
-      throw BleError.invalidArgument(
-        "\(fieldName) must be a non-negative integer (received \(value))"
-      )
-    }
-    return Int(min(value, Double(maxValue)))
+    try TransportValidation.parseNonNegativeInt(
+      value,
+      max: maxValue,
+      fieldName: fieldName,
+      makeError: BleError.invalidArgument
+    )
   }
 
   /// Validates an iOS CoreBluetooth peripheral identifier (`CBPeripheral.identifier` RFC-4122 UUID).
@@ -510,5 +510,183 @@ enum BleGattSelector {
       characteristicUuid: char.uuid,
       prefersWithoutResponse: char.flags.contains(.writeWithoutResponse)
     )
+  }
+}
+
+// MARK: - Stale Disconnect & Connect-Abort Trackers (Deterministic & Unit-Testable)
+
+/// Tracks pending `cancelPeripheralConnection` acknowledgements per peripheral UUID.
+///
+/// Unlike a simple `Set<UUID>` cleared on waiter timeout, per-cancel expiry timestamps persist
+/// across a 1.5 s `disconnectAndWait()` timer expiry so a late `didDisconnectPeripheral` from an
+/// earlier cancel cannot fail a newly started `connect()` while still in `.connecting`. Once
+/// `didConnect` succeeds for the new connection, any leftover allowance is cleared immediately,
+/// and stale entries for peripherals that never reconnect expire automatically after `ttlNs`.
+struct BleDisconnectTracker: Sendable {
+  static let defaultTtlNs: UInt64 = 10_000_000_000 // 10 s
+  static let maxTrackedPeripherals = 64
+
+  private let ttlNs: UInt64
+  private var pendingExpiries: [UUID: [UInt64]] = [:]
+
+  init(ttlNs: UInt64 = BleDisconnectTracker.defaultTtlNs) {
+    self.ttlNs = ttlNs
+  }
+
+  var trackedPeripheralCount: Int {
+    pendingExpiries.count
+  }
+
+  mutating func recordCancel(
+    for peripheralId: UUID,
+    nowNs: UInt64 = DispatchTime.now().uptimeNanoseconds
+  ) {
+    pruneExpired(nowNs: nowNs)
+    let expiry = nowNs &+ ttlNs
+    pendingExpiries[peripheralId, default: []].append(expiry)
+
+    // Defensive cap so long-running POS apps never grow unbounded even under rapid churn.
+    if pendingExpiries.count > Self.maxTrackedPeripherals,
+       let oldest = pendingExpiries.min(by: { ($0.value.last ?? 0) < ($1.value.last ?? 0) })?.key
+    {
+      pendingExpiries.removeValue(forKey: oldest)
+    }
+  }
+
+  mutating func recordDidConnect(for peripheralId: UUID) {
+    pendingExpiries.removeValue(forKey: peripheralId)
+  }
+
+  mutating func reset() {
+    pendingExpiries.removeAll()
+  }
+
+  mutating func shouldConsumeDidDisconnect(
+    for peripheralId: UUID,
+    hasActiveWaiter: Bool,
+    isConnectingActivePeripheral: Bool,
+    hasActivePeripheral: Bool,
+    nowNs: UInt64 = DispatchTime.now().uptimeNanoseconds
+  ) -> Bool {
+    pruneExpired(nowNs: nowNs)
+    if hasActiveWaiter {
+      consumeOne(for: peripheralId)
+      return true
+    }
+    guard !(pendingExpiries[peripheralId]?.isEmpty ?? true) else {
+      return false
+    }
+    // Consume late disconnect from a prior timed-out cancel while idle or while a fresh
+    // `connect()` is still in `.connecting` (before `didConnect` has fired).
+    if !hasActivePeripheral || isConnectingActivePeripheral {
+      consumeOne(for: peripheralId)
+      return true
+    }
+    return false
+  }
+
+  mutating func shouldConsumeDidFailToConnect(
+    for peripheralId: UUID,
+    hasActiveWaiter: Bool,
+    isConnectingActivePeripheral: Bool,
+    nowNs: UInt64 = DispatchTime.now().uptimeNanoseconds
+  ) -> Bool {
+    pruneExpired(nowNs: nowNs)
+    // Only treat `didFailToConnect` as a cancel acknowledgement when we are actively awaiting
+    // disconnect or idle (never swallow a genuine failure of a fresh `connect()` attempt).
+    if hasActiveWaiter {
+      consumeOne(for: peripheralId)
+      return true
+    }
+    if !isConnectingActivePeripheral, !(pendingExpiries[peripheralId]?.isEmpty ?? true) {
+      consumeOne(for: peripheralId)
+      return true
+    }
+    return false
+  }
+
+  private mutating func pruneExpired(nowNs: UInt64) {
+    for (id, expiries) in pendingExpiries {
+      let live = expiries.filter { $0 > nowNs }
+      if live.isEmpty {
+        pendingExpiries.removeValue(forKey: id)
+      } else if live.count != expiries.count {
+        pendingExpiries[id] = live
+      }
+    }
+  }
+
+  private mutating func consumeOne(for peripheralId: UUID) {
+    guard var list = pendingExpiries[peripheralId], !list.isEmpty else { return }
+    list.removeFirst()
+    if list.isEmpty {
+      pendingExpiries.removeValue(forKey: peripheralId)
+    } else {
+      pendingExpiries[peripheralId] = list
+    }
+  }
+}
+
+/// Thread-safe monotonic disconnect-epoch controller preventing an in-flight `connect()` or
+/// `autoRetry` backoff sleep from outliving an explicit `disconnect()` or `dispose()` call.
+final class BleConnectAbortController: @unchecked Sendable {
+  private let lock = BleLock()
+  private var epoch: UInt64 = 0
+  private var activeSleepContinuation: CheckedContinuation<Bool, Never>?
+  private var activeSleepTimer: DispatchSourceTimer?
+
+  func captureEpoch() -> UInt64 {
+    lock.withLock { epoch }
+  }
+
+  func isAborted(since startEpoch: UInt64) -> Bool {
+    lock.withLock { epoch != startEpoch }
+  }
+
+  func signalDisconnect() {
+    let contToResume: CheckedContinuation<Bool, Never>? = lock.withLock {
+      epoch &+= 1
+      activeSleepTimer?.cancel()
+      activeSleepTimer = nil
+      let cont = activeSleepContinuation
+      activeSleepContinuation = nil
+      return cont
+    }
+    contToResume?.resume(returning: false)
+  }
+
+  /// Sleeps for `delayMs` on `queue`, returning `true` if the sleep completed without an
+  /// intervening `signalDisconnect()`, or `false` immediately if aborted.
+  func sleepForRetry(delayMs: Int, on queue: DispatchQueue, since startEpoch: UInt64) async -> Bool {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+      let alreadyAborted: Bool = lock.withLock {
+        if epoch != startEpoch {
+          return true
+        }
+        // Cancel any stray previous sleeper defensively.
+        activeSleepTimer?.cancel()
+        let prev = activeSleepContinuation
+        activeSleepContinuation = continuation
+        let timer = BleTimer.makeOneShot(on: queue, delayMs: delayMs) { [weak self] in
+          guard let self else { return }
+          let (cont, ok): (CheckedContinuation<Bool, Never>?, Bool) = self.lock.withLock {
+            self.activeSleepTimer?.cancel()
+            self.activeSleepTimer = nil
+            let c = self.activeSleepContinuation
+            self.activeSleepContinuation = nil
+            return (c, self.epoch == startEpoch)
+          }
+          cont?.resume(returning: ok)
+        }
+        activeSleepTimer = timer
+        if let prev {
+          queue.async { prev.resume(returning: false) }
+        }
+        return false
+      }
+      if alreadyAborted {
+        continuation.resume(returning: false)
+      }
+    }
   }
 }

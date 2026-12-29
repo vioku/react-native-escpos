@@ -36,11 +36,21 @@ export interface BluetoothStateResult {
   requestPermissions: () => Promise<boolean>;
 }
 
-/**
- * Tracks Bluetooth hardware support and enabled state with automatic listener cleanup.
- */
-export function useBluetoothState(): BluetoothStateResult {
-  const supported = Bluetooth.isSupported();
+interface RadioStateAdapter {
+  isSupported(): boolean;
+  isEnabled(): Promise<boolean>;
+  requestEnable(): Promise<boolean>;
+  requestPermissions(): Promise<boolean>;
+  on(
+    event: 'bluetoothStateChanged',
+    listener: (payload: { enabled: boolean }) => void
+  ): () => void;
+}
+
+function useRadioAdapterState(
+  adapter: RadioStateAdapter
+): BluetoothStateResult {
+  const supported = adapter.isSupported();
   const [enabled, setEnabled] = useState(false);
   const [loading, setLoading] = useState(supported);
 
@@ -52,32 +62,32 @@ export function useBluetoothState(): BluetoothStateResult {
     }
     setLoading(true);
     try {
-      const state = await Bluetooth.isEnabled();
+      const state = await adapter.isEnabled();
       setEnabled(state);
     } finally {
       setLoading(false);
     }
-  }, [supported]);
+  }, [adapter, supported]);
 
   useEffect(() => {
     if (!supported) {
       return;
     }
     refresh().catch(() => {});
-    return Bluetooth.on('bluetoothStateChanged', ({ enabled: next }) => {
+    return adapter.on('bluetoothStateChanged', ({ enabled: next }) => {
       setEnabled(next);
     });
-  }, [supported, refresh]);
+  }, [adapter, supported, refresh]);
 
   const requestEnable = useCallback(async () => {
-    const ok = await Bluetooth.requestEnable();
+    const ok = await adapter.requestEnable();
     setEnabled(ok);
     return ok;
-  }, []);
+  }, [adapter]);
 
   const requestPermissions = useCallback(() => {
-    return Bluetooth.requestPermissions();
-  }, []);
+    return adapter.requestPermissions();
+  }, [adapter]);
 
   return {
     supported,
@@ -87,6 +97,13 @@ export function useBluetoothState(): BluetoothStateResult {
     requestEnable,
     requestPermissions,
   };
+}
+
+/**
+ * Tracks Bluetooth hardware support and enabled state with automatic listener cleanup.
+ */
+export function useBluetoothState(): BluetoothStateResult {
+  return useRadioAdapterState(Bluetooth);
 }
 
 export interface BluetoothScanResult {
@@ -287,61 +304,18 @@ export interface BleScanResult {
  * with automatic listener cleanup (does not depend on Android-only SPP Bluetooth).
  */
 export function useBleState(): BluetoothStateResult {
-  const supported = Ble.isSupported();
-  const [enabled, setEnabled] = useState(false);
-  const [loading, setLoading] = useState(supported);
-
-  const refresh = useCallback(async () => {
-    if (!supported) {
-      setEnabled(false);
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    try {
-      const state = await Ble.isEnabled();
-      setEnabled(state);
-    } finally {
-      setLoading(false);
-    }
-  }, [supported]);
-
-  useEffect(() => {
-    if (!supported) {
-      return;
-    }
-    refresh().catch(() => {});
-    return Ble.on('bluetoothStateChanged', ({ enabled: next }) => {
-      setEnabled(next);
-    });
-  }, [supported, refresh]);
-
-  const requestEnable = useCallback(async () => {
-    const ok = await Ble.requestEnable();
-    setEnabled(ok);
-    return ok;
-  }, []);
-
-  const requestPermissions = useCallback(() => {
-    return Ble.requestPermissions();
-  }, []);
-
-  return {
-    supported,
-    enabled,
-    loading,
-    refresh,
-    requestEnable,
-    requestPermissions,
-  };
+  return useRadioAdapterState(Ble);
 }
+
+const BLE_SCAN_ERROR_DISABLED_CODE = -1;
+const BLE_SCAN_ERROR_PERMISSION_DENIED_CODE = -2;
 
 /** @internal Maps a native BLE `scanFailed` event to a structured `EscposError`. */
 export function mapBleScanError(code: number, reason: string): EscposError {
-  if (code === -2) {
+  if (code === BLE_SCAN_ERROR_PERMISSION_DENIED_CODE) {
     return new EscposError('PERMISSION_DENIED', reason);
   }
-  if (code === -1) {
+  if (code === BLE_SCAN_ERROR_DISABLED_CODE) {
     return new EscposError('BLUETOOTH_DISABLED', reason);
   }
   return new EscposError('INTERNAL_ERROR', `${reason} (code=${code})`);

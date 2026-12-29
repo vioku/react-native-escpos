@@ -435,6 +435,19 @@ final class TcpScanner: @unchecked Sendable {
     }
 
     ctx.addrInfoRef = activeAddrRef
+
+    // Give the `DNSServiceGetAddrInfo` phase its own fresh timeout window so slow DNS
+    // resolution does not exhaust the budget already spent during `DNSServiceResolve`.
+    ctx.timeoutWork?.cancel()
+    let addrTimeout = DispatchWorkItem { [weak self, weak ctx] in
+      guard let self, let ctx else { return }
+      self.handleResolveTimeoutOnQueue(ctx)
+    }
+    ctx.timeoutWork = addrTimeout
+    queue.asyncAfter(
+      deadline: .now() + .milliseconds(TcpConstants.mdnsResolveTimeoutMs),
+      execute: addrTimeout
+    )
   }
 
   fileprivate func handleAddrInfoReplyOnQueue(
@@ -672,6 +685,10 @@ fileprivate final class MdnsResolveContext {
     self.scanner = scanner
     self.serviceName = serviceName
     self.scanId = scanId
+  }
+
+  deinit {
+    cancel()
   }
 
   func deallocateResolveRef() {
