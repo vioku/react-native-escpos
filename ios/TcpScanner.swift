@@ -70,14 +70,21 @@ final class TcpScanner: @unchecked Sendable {
         isScanning = true
 
         let resolvedPrefix: String?
+        let priorityIp: String?
         if config.useSubnetScan {
           if !config.subnetPrefix.isEmpty {
             resolvedPrefix = config.subnetPrefix
+            priorityIp = nil
+          } else if let detected = TcpNetworkHelpers.detectLocalIpv4Subnet() {
+            resolvedPrefix = detected.prefix
+            priorityIp = detected.ownIp
           } else {
-            resolvedPrefix = TcpNetworkHelpers.detectLocalIpv4Subnet()?.prefix
+            resolvedPrefix = nil
+            priorityIp = nil
           }
         } else {
           resolvedPrefix = nil
+          priorityIp = nil
         }
 
         let willRunSubnet = (resolvedPrefix != nil)
@@ -111,6 +118,7 @@ final class TcpScanner: @unchecked Sendable {
         if let prefix = resolvedPrefix {
           startSubnetProbeOnQueue(
             prefix: prefix,
+            priorityIp: priorityIp,
             ports: config.ports,
             probeTimeoutMs: config.probeTimeoutMs,
             scanId: currentScanId
@@ -528,6 +536,7 @@ final class TcpScanner: @unchecked Sendable {
 
   private func startSubnetProbeOnQueue(
     prefix: String,
+    priorityIp: String?,
     ports: [Int],
     probeTimeoutMs: Int,
     scanId currentScanId: UInt64
@@ -535,8 +544,16 @@ final class TcpScanner: @unchecked Sendable {
     var targets: [(ip: String, port: Int)] = []
     targets.reserveCapacity(ports.count * 254)
     for port in ports {
+      // Probe ownIp first when auto-detected so local host print servers (e.g. Simulator)
+      // resolve immediately without waiting behind unrelated /24 probe batches.
+      if let priorityIp {
+        targets.append((priorityIp, port))
+      }
       for octet in 1...254 {
-        targets.append(("\(prefix).\(octet)", port))
+        let ip = "\(prefix).\(octet)"
+        if ip != priorityIp {
+          targets.append((ip, port))
+        }
       }
     }
 
