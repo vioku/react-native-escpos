@@ -264,7 +264,8 @@ jobs:
             -scheme ViokuReactNativeEscpos-Unit-Tests \
             -destination "id=${SIM_ID}" \
             -derivedDataPath example/ios/build \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO
 
       - name: Build example for iOS device (arm64, unsigned)
         run: |
@@ -276,4 +277,5 @@ jobs:
             -destination "generic/platform=iOS" \
             -derivedDataPath example/ios/build \
             CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO
+            CODE_SIGNING_REQUIRED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO
