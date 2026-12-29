@@ -33,18 +33,22 @@
       }
     },
     "EscposEncoder": {
-      "android": {
+      "all": {
         "language": "c++",
         "implementationClassName": "HybridEscposEncoder"
       }
     },
     "TscEncoder": {
-      "android": {
+      "all": {
         "language": "c++",
         "implementationClassName": "HybridTscEncoder"
       }
     },
     "TextRenderer": {
+      "ios": {
+        "language": "swift",
+        "implementationClassName": "TextRenderer"
+      },
       "android": {
         "language": "kotlin",
         "implementationClassName": "TextRenderer"

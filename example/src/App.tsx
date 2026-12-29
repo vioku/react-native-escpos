@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   Pressable,
   ScrollView,
   StatusBar,
@@ -29,6 +30,7 @@ import {
   useUsbDevices,
   useUsbPrinter,
 } from '@vioku/react-native-escpos/react';
+import { EngineLab } from './EngineLab';
 
 const DEMO_ORDER = {
   storeName: 'TOKO MAJU',
@@ -53,7 +55,9 @@ function formatError(err: unknown): string {
 }
 
 export default function App() {
-  const [mode, setMode] = useState<'spp' | 'ble' | 'tcp' | 'usb'>('spp');
+  const [mode, setMode] = useState<'engine' | 'spp' | 'ble' | 'tcp' | 'usb'>(
+    Platform.OS === 'ios' ? 'engine' : 'spp'
+  );
   const [tcpHost, setTcpHost] = useState<string>('192.168.1.100');
   const [tcpPort, setTcpPort] = useState<string>('9100');
   const bt = useBluetoothState();
@@ -65,7 +69,6 @@ export default function App() {
   const tcpPrinter = useTcpPrinter();
   const usbDevices = useUsbDevices();
   const usbPrinter = useUsbPrinter();
-  console.log(usbDevices, usbPrinter);
   const [statusMessage, setStatusMessage] = useState<string>('');
 
   const activePrinter =
@@ -374,6 +377,22 @@ export default function App() {
           </View>
           <View style={styles.modeRow}>
             <Pressable
+              style={[
+                styles.modeButton,
+                mode === 'engine' && styles.modeActive,
+              ]}
+              onPress={() => setMode('engine')}
+            >
+              <Text
+                style={[
+                  styles.modeText,
+                  mode === 'engine' && styles.modeTextActive,
+                ]}
+              >
+                Engine
+              </Text>
+            </Pressable>
+            <Pressable
               style={[styles.modeButton, mode === 'spp' && styles.modeActive]}
               onPress={() => setMode('spp')}
             >
@@ -383,7 +402,7 @@ export default function App() {
                   mode === 'spp' && styles.modeTextActive,
                 ]}
               >
-                Classic (SPP)
+                SPP
               </Text>
             </Pressable>
             <Pressable
@@ -396,7 +415,7 @@ export default function App() {
                   mode === 'ble' && styles.modeTextActive,
                 ]}
               >
-                BLE (GATT)
+                BLE
               </Text>
             </Pressable>
             <Pressable
@@ -431,226 +450,244 @@ export default function App() {
           ) : null}
         </View>
 
-        <View style={styles.actions}>
-          <Pressable style={styles.button} onPress={handleInitScan}>
-            <Text style={styles.buttonText}>
-              {isScanning
-                ? 'Scanning...'
-                : mode === 'ble'
-                  ? 'Scan BLE Printers'
-                  : mode === 'tcp'
-                    ? 'Scan LAN Printers'
-                    : mode === 'usb'
-                      ? 'Refresh USB Printers'
-                      : 'Scan SPP Printers'}
-            </Text>
-          </Pressable>
-
-          {activePrinter.connected ? (
-            <>
-              <Pressable
-                style={[styles.button, styles.primaryButton]}
-                onPress={handlePrintDemo}
-                disabled={activePrinter.printing}
-              >
-                <Text style={styles.buttonText}>
-                  {activePrinter.printing
-                    ? 'Printing...'
-                    : 'Print Demo Receipt'}
-                </Text>
-              </Pressable>
-              <Pressable
-                style={[styles.button, styles.accentButton]}
-                onPress={handlePrintMultilingual}
-                disabled={activePrinter.printing}
-              >
-                <Text style={styles.buttonText}>
-                  {activePrinter.printing
-                    ? 'Printing...'
-                    : 'Print Multilingual Test'}
-                </Text>
-              </Pressable>
-              <Pressable
-                style={[styles.button, styles.dangerButton]}
-                onPress={() => {
-                  activePrinter.disconnect().catch(() => {});
-                }}
-              >
-                <Text style={styles.buttonText}>Disconnect</Text>
-              </Pressable>
-            </>
-          ) : null}
-        </View>
-
-        {isScanning || activePrinter.connecting ? (
-          <ActivityIndicator color="#0066CC" />
-        ) : null}
-
-        {mode === 'spp' ? (
-          <>
-            <Text style={styles.sectionTitle}>Paired Devices (SPP)</Text>
-            {sppScan.pairedDevices.length === 0 ? (
-              <Text style={styles.emptyText}>
-                Tap &ldquo;Scan SPP Printers&rdquo; to load paired devices.
-              </Text>
-            ) : null}
-            {sppScan.pairedDevices.map((dev) => (
-              <Pressable
-                key={`paired-${dev.address}`}
-                style={styles.deviceCard}
-                onPress={() => {
-                  handleConnect(dev).catch(() => {});
-                }}
-              >
-                <Text style={styles.deviceName}>
-                  {dev.name || 'Unnamed Printer'}
-                </Text>
-                <Text style={styles.deviceAddr}>{dev.address}</Text>
-              </Pressable>
-            ))}
-
-            <Text style={styles.sectionTitle}>Discovered Devices (SPP)</Text>
-            {sppScan.devices.length === 0 ? (
-              <Text style={styles.emptyText}>
-                No nearby devices discovered yet.
-              </Text>
-            ) : null}
-            {sppScan.devices.map((dev) => (
-              <Pressable
-                key={`found-${dev.address}`}
-                style={styles.deviceCard}
-                onPress={() => {
-                  handleConnect(dev).catch(() => {});
-                }}
-              >
-                <Text style={styles.deviceName}>
-                  {dev.name || 'Unnamed Printer'}
-                </Text>
-                <Text style={styles.deviceAddr}>{dev.address}</Text>
-              </Pressable>
-            ))}
-          </>
-        ) : mode === 'ble' ? (
-          <>
-            <Text style={styles.sectionTitle}>Discovered BLE Devices</Text>
-            {bleScan.devices.length === 0 ? (
-              <Text style={styles.emptyText}>
-                Tap &ldquo;Scan BLE Printers&rdquo; to find nearby BLE printers.
-              </Text>
-            ) : null}
-            {bleScan.devices.map((dev) => (
-              <Pressable
-                key={`ble-${dev.address}`}
-                style={styles.deviceCard}
-                onPress={() => {
-                  handleConnect(dev).catch(() => {});
-                }}
-              >
-                <Text style={styles.deviceName}>
-                  {dev.name || 'Unnamed BLE Device'}
-                </Text>
-                <Text style={styles.deviceAddr}>
-                  {dev.address} · RSSI {dev.rssi} dBm
-                </Text>
-              </Pressable>
-            ))}
-          </>
-        ) : mode === 'tcp' ? (
-          <>
-            <Text style={styles.sectionTitle}>Direct Wi-Fi / LAN (TCP)</Text>
-            <View style={styles.tcpForm}>
-              <TextInput
-                style={[styles.input, styles.hostInput]}
-                value={tcpHost}
-                onChangeText={setTcpHost}
-                placeholder="Printer IP (e.g. 192.168.1.100)"
-                placeholderTextColor="#9CA3AF"
-                autoCapitalize="none"
-                autoCorrect={false}
-              />
-              <TextInput
-                style={[styles.input, styles.portInput]}
-                value={tcpPort}
-                onChangeText={setTcpPort}
-                placeholder="9100 or 9100,9101"
-                placeholderTextColor="#9CA3AF"
-              />
-            </View>
-            <View style={styles.modeRow}>
-              <Pressable
-                style={[styles.button, styles.flexButton]}
-                onPress={() => {
-                  handlePingTcp().catch(() => {});
-                }}
-              >
-                <Text style={styles.buttonText}>Ping</Text>
-              </Pressable>
-              <Pressable
-                style={[styles.button, styles.primaryButton, styles.flexButton]}
-                onPress={() => {
-                  const port = Number.parseInt(tcpPort, 10) || 9100;
-                  handleConnectTcp(tcpHost, port).catch(() => {});
-                }}
-              >
-                <Text style={styles.buttonText}>Connect IP</Text>
-              </Pressable>
-            </View>
-
-            <Text style={styles.sectionTitle}>Discovered LAN Printers</Text>
-            {tcpScan.devices.length === 0 ? (
-              <Text style={styles.emptyText}>
-                Tap &ldquo;Scan LAN Printers&rdquo; (mDNS + /24 subnet) or enter
-                an IP above.
-              </Text>
-            ) : null}
-            {tcpScan.devices.map((dev) => (
-              <Pressable
-                key={`tcp-${dev.id}`}
-                style={styles.deviceCard}
-                onPress={() => {
-                  handleConnectTcpDevice(dev).catch(() => {});
-                }}
-              >
-                <Text style={styles.deviceName}>
-                  {dev.name || 'LAN Thermal Printer'}
-                </Text>
-                <Text style={styles.deviceAddr}>
-                  {dev.id} · {dev.source.toUpperCase()}
-                </Text>
-              </Pressable>
-            ))}
-          </>
+        {mode === 'engine' ? (
+          <EngineLab />
         ) : (
           <>
-            <Text style={styles.sectionTitle}>Attached USB / OTG Printers</Text>
-            {!usbDevices.supported ? (
-              <Text style={styles.emptyText}>
-                USB Host (OTG) is not supported on this Android device.
-              </Text>
-            ) : usbDevices.devices.length === 0 ? (
-              <Text style={styles.emptyText}>
-                Connect a USB printer via OTG cable and tap &ldquo;Refresh USB
-                Printers&rdquo;.
-              </Text>
-            ) : null}
-            {usbDevices.devices.map((dev) => (
-              <Pressable
-                key={`usb-${dev.id}`}
-                style={styles.deviceCard}
-                onPress={() => {
-                  handleConnectUsbDevice(dev).catch(() => {});
-                }}
-              >
-                <Text style={styles.deviceName}>
-                  {dev.productName || dev.manufacturerName || 'USB Printer'}
-                </Text>
-                <Text style={styles.deviceAddr}>
-                  VID:0x{dev.vendorId.toString(16).padStart(4, '0')} · PID:0x
-                  {dev.productId.toString(16).padStart(4, '0')} ·{' '}
-                  {dev.hasPermission ? 'Permitted' : 'Needs Permission'}
+            <View style={styles.actions}>
+              <Pressable style={styles.button} onPress={handleInitScan}>
+                <Text style={styles.buttonText}>
+                  {isScanning
+                    ? 'Scanning...'
+                    : mode === 'ble'
+                      ? 'Scan BLE Printers'
+                      : mode === 'tcp'
+                        ? 'Scan LAN Printers'
+                        : mode === 'usb'
+                          ? 'Refresh USB Printers'
+                          : 'Scan SPP Printers'}
                 </Text>
               </Pressable>
-            ))}
+
+              {activePrinter.connected ? (
+                <>
+                  <Pressable
+                    style={[styles.button, styles.primaryButton]}
+                    onPress={handlePrintDemo}
+                    disabled={activePrinter.printing}
+                  >
+                    <Text style={styles.buttonText}>
+                      {activePrinter.printing
+                        ? 'Printing...'
+                        : 'Print Demo Receipt'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.button, styles.accentButton]}
+                    onPress={handlePrintMultilingual}
+                    disabled={activePrinter.printing}
+                  >
+                    <Text style={styles.buttonText}>
+                      {activePrinter.printing
+                        ? 'Printing...'
+                        : 'Print Multilingual Test'}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.button, styles.dangerButton]}
+                    onPress={() => {
+                      activePrinter.disconnect().catch(() => {});
+                    }}
+                  >
+                    <Text style={styles.buttonText}>Disconnect</Text>
+                  </Pressable>
+                </>
+              ) : null}
+            </View>
+
+            {isScanning || activePrinter.connecting ? (
+              <ActivityIndicator color="#0066CC" />
+            ) : null}
+
+            {mode === 'spp' ? (
+              <>
+                <Text style={styles.sectionTitle}>Paired Devices (SPP)</Text>
+                {sppScan.pairedDevices.length === 0 ? (
+                  <Text style={styles.emptyText}>
+                    Tap &ldquo;Scan SPP Printers&rdquo; to load paired devices.
+                  </Text>
+                ) : null}
+                {sppScan.pairedDevices.map((dev) => (
+                  <Pressable
+                    key={`paired-${dev.address}`}
+                    style={styles.deviceCard}
+                    onPress={() => {
+                      handleConnect(dev).catch(() => {});
+                    }}
+                  >
+                    <Text style={styles.deviceName}>
+                      {dev.name || 'Unnamed Printer'}
+                    </Text>
+                    <Text style={styles.deviceAddr}>{dev.address}</Text>
+                  </Pressable>
+                ))}
+
+                <Text style={styles.sectionTitle}>
+                  Discovered Devices (SPP)
+                </Text>
+                {sppScan.devices.length === 0 ? (
+                  <Text style={styles.emptyText}>
+                    No nearby devices discovered yet.
+                  </Text>
+                ) : null}
+                {sppScan.devices.map((dev) => (
+                  <Pressable
+                    key={`found-${dev.address}`}
+                    style={styles.deviceCard}
+                    onPress={() => {
+                      handleConnect(dev).catch(() => {});
+                    }}
+                  >
+                    <Text style={styles.deviceName}>
+                      {dev.name || 'Unnamed Printer'}
+                    </Text>
+                    <Text style={styles.deviceAddr}>{dev.address}</Text>
+                  </Pressable>
+                ))}
+              </>
+            ) : mode === 'ble' ? (
+              <>
+                <Text style={styles.sectionTitle}>Discovered BLE Devices</Text>
+                {bleScan.devices.length === 0 ? (
+                  <Text style={styles.emptyText}>
+                    Tap &ldquo;Scan BLE Printers&rdquo; to find nearby BLE
+                    printers.
+                  </Text>
+                ) : null}
+                {bleScan.devices.map((dev) => (
+                  <Pressable
+                    key={`ble-${dev.address}`}
+                    style={styles.deviceCard}
+                    onPress={() => {
+                      handleConnect(dev).catch(() => {});
+                    }}
+                  >
+                    <Text style={styles.deviceName}>
+                      {dev.name || 'Unnamed BLE Device'}
+                    </Text>
+                    <Text style={styles.deviceAddr}>
+                      {dev.address} · RSSI {dev.rssi} dBm
+                    </Text>
+                  </Pressable>
+                ))}
+              </>
+            ) : mode === 'tcp' ? (
+              <>
+                <Text style={styles.sectionTitle}>
+                  Direct Wi-Fi / LAN (TCP)
+                </Text>
+                <View style={styles.tcpForm}>
+                  <TextInput
+                    style={[styles.input, styles.hostInput]}
+                    value={tcpHost}
+                    onChangeText={setTcpHost}
+                    placeholder="Printer IP (e.g. 192.168.1.100)"
+                    placeholderTextColor="#9CA3AF"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                  />
+                  <TextInput
+                    style={[styles.input, styles.portInput]}
+                    value={tcpPort}
+                    onChangeText={setTcpPort}
+                    placeholder="9100 or 9100,9101"
+                    placeholderTextColor="#9CA3AF"
+                  />
+                </View>
+                <View style={styles.modeRow}>
+                  <Pressable
+                    style={[styles.button, styles.flexButton]}
+                    onPress={() => {
+                      handlePingTcp().catch(() => {});
+                    }}
+                  >
+                    <Text style={styles.buttonText}>Ping</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[
+                      styles.button,
+                      styles.primaryButton,
+                      styles.flexButton,
+                    ]}
+                    onPress={() => {
+                      const port = Number.parseInt(tcpPort, 10) || 9100;
+                      handleConnectTcp(tcpHost, port).catch(() => {});
+                    }}
+                  >
+                    <Text style={styles.buttonText}>Connect IP</Text>
+                  </Pressable>
+                </View>
+
+                <Text style={styles.sectionTitle}>Discovered LAN Printers</Text>
+                {tcpScan.devices.length === 0 ? (
+                  <Text style={styles.emptyText}>
+                    Tap &ldquo;Scan LAN Printers&rdquo; (mDNS + /24 subnet) or
+                    enter an IP above.
+                  </Text>
+                ) : null}
+                {tcpScan.devices.map((dev) => (
+                  <Pressable
+                    key={`tcp-${dev.id}`}
+                    style={styles.deviceCard}
+                    onPress={() => {
+                      handleConnectTcpDevice(dev).catch(() => {});
+                    }}
+                  >
+                    <Text style={styles.deviceName}>
+                      {dev.name || 'LAN Thermal Printer'}
+                    </Text>
+                    <Text style={styles.deviceAddr}>
+                      {dev.id} · {dev.source.toUpperCase()}
+                    </Text>
+                  </Pressable>
+                ))}
+              </>
+            ) : (
+              <>
+                <Text style={styles.sectionTitle}>
+                  Attached USB / OTG Printers
+                </Text>
+                {!usbDevices.supported ? (
+                  <Text style={styles.emptyText}>
+                    USB Host (OTG) is not supported on this Android device.
+                  </Text>
+                ) : usbDevices.devices.length === 0 ? (
+                  <Text style={styles.emptyText}>
+                    Connect a USB printer via OTG cable and tap &ldquo;Refresh
+                    USB Printers&rdquo;.
+                  </Text>
+                ) : null}
+                {usbDevices.devices.map((dev) => (
+                  <Pressable
+                    key={`usb-${dev.id}`}
+                    style={styles.deviceCard}
+                    onPress={() => {
+                      handleConnectUsbDevice(dev).catch(() => {});
+                    }}
+                  >
+                    <Text style={styles.deviceName}>
+                      {dev.productName || dev.manufacturerName || 'USB Printer'}
+                    </Text>
+                    <Text style={styles.deviceAddr}>
+                      VID:0x{dev.vendorId.toString(16).padStart(4, '0')} ·
+                      PID:0x
+                      {dev.productId.toString(16).padStart(4, '0')} ·{' '}
+                      {dev.hasPermission ? 'Permitted' : 'Needs Permission'}
+                    </Text>
+                  </Pressable>
+                ))}
+              </>
+            )}
           </>
         )}
       </ScrollView>
@@ -662,7 +699,7 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     backgroundColor: '#F4F6F9',
-    paddingTop: StatusBar.currentHeight ?? 24,
+    paddingTop: Platform.OS === 'ios' ? 54 : (StatusBar.currentHeight ?? 24),
   },
   modeRow: {
     flexDirection: 'row',

@@ -10,6 +10,9 @@ import { Platform } from 'react-native';
 import { EscposError } from '../errors';
 import { Escpos, RasterImage, __setEscposNativeForTests } from '../escpos';
 import type { EscposEncoder as NativeEscposEncoder } from '../escpos/EscposEncoder.nitro';
+import type { TextRenderer as NativeTextRenderer } from '../escpos/TextRenderer.nitro';
+import { Tsc, __setTscNativeForTests } from '../tsc';
+import type { TscEncoder as NativeTscEncoder } from '../tsc/TscEncoder.nitro';
 
 function bytesOf(str: string): ArrayBuffer {
   const arr = new Uint8Array(str.length);
@@ -75,6 +78,7 @@ describe('Escpos ReceiptBuilder', () => {
 
   afterEach(() => {
     __setEscposNativeForTests(null);
+    __setTscNativeForTests(null);
     Object.defineProperty(Platform, 'OS', {
       value: originalOs,
       configurable: true,
@@ -157,5 +161,161 @@ describe('Escpos ReceiptBuilder', () => {
     const asyncBytes = await asyncReceipt.build();
     expect(asyncBytes.byteLength).toBeGreaterThan(0);
     expect(mockNative.encodeImageBase64).toHaveBeenCalledTimes(1);
+  });
+
+  it('allows Escpos, Tsc, and TextRenderer on iOS while rejecting unsupported platforms', async () => {
+    Object.defineProperty(Platform, 'OS', {
+      value: 'ios',
+      configurable: true,
+    });
+
+    const mockTextRenderer = {
+      name: 'TextRenderer',
+      dispose: jest.fn(),
+      equals: jest.fn(() => false),
+      renderText: jest.fn(async () => ({
+        widthDots: 384,
+        heightDots: 32,
+        widthBytes: 48,
+        data: new Uint8Array(48 * 32).buffer,
+      })),
+    } as unknown as jest.Mocked<NativeTextRenderer>;
+    __setEscposNativeForTests(mockNative, mockTextRenderer);
+
+    const mockTsc = {
+      name: 'TscEncoder',
+      dispose: jest.fn(),
+      equals: jest.fn(() => false),
+      encodeLabelJson: jest.fn(async () => bytesOf('SIZE 60 mm,40 mm\r\n')),
+    } as unknown as jest.Mocked<NativeTscEncoder>;
+    __setTscNativeForTests(mockTsc);
+
+    const escposBytes = Escpos.receipt().text('Hello iOS').cut().buildSync();
+    expect(escposBytes.byteLength).toBeGreaterThan(0);
+    expect(mockNative.text).toHaveBeenCalledWith(
+      'Hello iOS',
+      expect.any(Object)
+    );
+
+    const tscBytes = await Tsc.label({
+      paper: { widthMm: 60, heightMm: 40 },
+      elements: [{ type: 'text', text: 'SKU-001', x: 10, y: 10 }],
+    });
+    expect(tscBytes.byteLength).toBeGreaterThan(0);
+    expect(mockTsc.encodeLabelJson).toHaveBeenCalledTimes(1);
+
+    const rendered = await Escpos.prepareText('こんにちは', {
+      paper: 58,
+      align: 'center',
+      bold: true,
+    });
+    expect(rendered).toBeInstanceOf(RasterImage);
+    expect(rendered.widthDots).toBe(384);
+    expect(mockTextRenderer.renderText).toHaveBeenCalledWith(
+      'こんにちは',
+      expect.objectContaining({ widthDots: 384, align: 1, bold: true })
+    );
+
+    const rasterBytes = await Escpos.rasterText('مرحبا');
+    expect(rasterBytes.byteLength).toBeGreaterThan(0);
+
+    // Unsupported platforms (e.g. web) still reject cleanly
+    Object.defineProperty(Platform, 'OS', {
+      value: 'web',
+      configurable: true,
+    });
+    __setEscposNativeForTests(null, null);
+    await expect(Escpos.prepareText('こんにちは')).rejects.toMatchObject({
+      code: 'UNSUPPORTED_PLATFORM',
+    });
+  });
+
+  it('enforces uniform integer and range validation across Escpos, TextRenderer, and Tsc', async () => {
+    // Fractions rejected consistently across numeric integer parameters
+    expect(() => Escpos.feed(2.7)).toThrow(EscposError);
+    expect(() =>
+      Escpos.text('hi', { paper: { dotsPerLine: 575.9, charsPerLine: 48 } })
+    ).toThrow(EscposError);
+    expect(() => Escpos.qr('https://example.com', { size: 3.5 })).toThrow(
+      EscposError
+    );
+    expect(() => Escpos.beep(10, 1)).toThrow(EscposError);
+
+    // TextRenderer rejects out-of-range / non-finite / fractional width instead of silently clamping
+    await expect(
+      Escpos.prepareText('hi', { fontSize: 9999 })
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(
+      Escpos.prepareText('hi', { fontSize: Number.NaN })
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(
+      Escpos.prepareText('hi', { width: 384.5 })
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(
+      Escpos.prepareText('hi', { lineSpacing: 5 })
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+
+    // TSC rejects fractional or out-of-range values
+    await expect(
+      Tsc.label({
+        paper: { widthMm: 50.5, heightMm: 30 },
+        elements: [],
+      })
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(
+      Tsc.label({
+        paper: { widthMm: 50, heightMm: 30 },
+        density: 20,
+        elements: [],
+      })
+    ).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+
+  it('rejects unsupported native-only options in explicit raster mode while allowing group inheritance', async () => {
+    const mockTextRenderer = {
+      name: 'TextRenderer',
+      dispose: jest.fn(),
+      equals: jest.fn(() => false),
+      renderText: jest.fn(async () => ({
+        widthDots: 320,
+        heightDots: 32,
+        widthBytes: 40,
+        data: new Uint8Array(40 * 32).buffer,
+      })),
+    } as unknown as jest.Mocked<NativeTextRenderer>;
+    __setEscposNativeForTests(mockNative, mockTextRenderer);
+
+    // Explicit native-only options in raster mode throw INVALID_ARGUMENT even from untyped JS
+    expect(() =>
+      Escpos.receipt().text('hi', {
+        mode: 'raster',
+        encoding: 'gbk',
+      } as unknown as Parameters<ReturnType<typeof Escpos.receipt>['text']>[1])
+    ).toThrow(EscposError);
+
+    expect(() =>
+      Escpos.receipt().text('hi', {
+        mode: 'raster',
+        underline: 'double',
+      } as unknown as Parameters<ReturnType<typeof Escpos.receipt>['text']>[1])
+    ).toThrow(EscposError);
+
+    // Inheriting native group defaults while explicitly switching a child line to raster succeeds
+    // and forwards explicit width
+    const bytes = await Escpos.receipt({ paper: 58 })
+      .group({ encoding: 'cp437', underline: 'double' }, (r) => {
+        r.text('日本語', { mode: 'raster', width: 320, fontSize: 28 });
+      })
+      .build();
+
+    expect(bytes.byteLength).toBeGreaterThan(0);
+    expect(mockTextRenderer.renderText).toHaveBeenCalledWith(
+      '日本語',
+      expect.objectContaining({
+        widthDots: 320,
+        fontSize: 28,
+        underline: true,
+      })
+    );
   });
 });

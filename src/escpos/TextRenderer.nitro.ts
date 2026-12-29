@@ -18,6 +18,7 @@ export interface NativeRenderedTextRaster {
 }
 
 export interface TextRenderer extends HybridObject<{
+  ios: 'swift';
   android: 'kotlin';
 }> {
   renderText(

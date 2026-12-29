@@ -12,42 +12,42 @@
 namespace margelo::nitro::vioku_reactnativeescpos {
 
 inline uint8_t checkedU8(double value, const char* name) {
-  if (!std::isfinite(value) || value < 0.0 || value > 255.0) {
+  if (!std::isfinite(value) || std::trunc(value) != value || value < 0.0 || value > 255.0) {
     throw std::runtime_error(
-        std::string("[ESCPOS_ERR:1] ") + name + " must be in 0..=255");
+        std::string("[ESCPOS_ERR:1] ") + name + " must be an integer in 0..=255");
   }
   return static_cast<uint8_t>(value);
 }
 
 inline int8_t checkedI8(double value, const char* name) {
-  if (!std::isfinite(value) || value < -128.0 || value > 127.0) {
+  if (!std::isfinite(value) || std::trunc(value) != value || value < -128.0 || value > 127.0) {
     throw std::runtime_error(
-        std::string("[ESCPOS_ERR:1] ") + name + " must be in -128..=127");
+        std::string("[ESCPOS_ERR:1] ") + name + " must be an integer in -128..=127");
   }
   return static_cast<int8_t>(value);
 }
 
 inline uint16_t checkedU16(double value, const char* name) {
-  if (!std::isfinite(value) || value < 0.0 || value > 65535.0) {
+  if (!std::isfinite(value) || std::trunc(value) != value || value < 0.0 || value > 65535.0) {
     throw std::runtime_error(
-        std::string("[ESCPOS_ERR:1] ") + name + " must be in 0..=65535");
+        std::string("[ESCPOS_ERR:1] ") + name + " must be an integer in 0..=65535");
   }
   return static_cast<uint16_t>(value);
 }
 
 inline int16_t checkedI16(double value, const char* name) {
-  if (!std::isfinite(value) || value < -32768.0 || value > 32767.0) {
+  if (!std::isfinite(value) || std::trunc(value) != value || value < -32768.0 || value > 32767.0) {
     throw std::runtime_error(
-        std::string("[ESCPOS_ERR:1] ") + name + " must be in -32768..=32767");
+        std::string("[ESCPOS_ERR:1] ") + name + " must be an integer in -32768..=32767");
   }
   return static_cast<int16_t>(value);
 }
 
 inline uint32_t checkedU32(double value, const char* name) {
-  if (!std::isfinite(value) || value < 0.0 ||
+  if (!std::isfinite(value) || std::trunc(value) != value || value < 0.0 ||
       value > static_cast<double>(std::numeric_limits<uint32_t>::max())) {
     throw std::runtime_error(
-        std::string("[ESCPOS_ERR:1] ") + name + " must be a valid u32");
+        std::string("[ESCPOS_ERR:1] ") + name + " must be a valid u32 integer");
   }
   return static_cast<uint32_t>(value);
 }

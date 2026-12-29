@@ -1,6 +1,6 @@
 [package]
 name = "escpos-ffi"
-description = "C ABI shared library (cdylib) bridge for escpos-core."
+description = "C ABI library (cdylib for Android; staticlib via build-ios.sh for iOS) bridge for escpos-core."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,8 @@ repository.workspace = true
 publish = false
 
 [lib]
+# iOS builds explicitly pass `--crate-type staticlib` in `rust/scripts/build-ios.sh`
+# so Android `cargo ndk` does not emit unused `.a` archives or interfere with fat LTO.
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

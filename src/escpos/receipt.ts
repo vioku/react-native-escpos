@@ -13,9 +13,11 @@ import {
   type ImageSource,
   type PaperConfig,
   type QrOptions,
+  type RasterUnderline,
   type ReceiptTextOptions,
   type RowOptions,
   type TableSpec,
+  type TextOptions,
   type TextRenderMode,
   type TextSize,
   type Underline,
@@ -32,6 +34,7 @@ export interface ReceiptStyleDefaults {
   encoding?: Encoding;
   codePageNumber?: number;
   mode?: TextRenderMode;
+  width?: number;
   fontSize?: number;
   lineSpacing?: number;
 }
@@ -146,27 +149,83 @@ export class ReceiptBuilder {
 
   text(content: string, options?: ReceiptTextOptions): this {
     const scope = this.currentStyle();
-    const merged: ReceiptTextOptions = {
-      ...scope,
-      ...options,
-      paper: options?.paper ?? this.paper,
-    };
-    if (merged.mode === 'raster') {
+    const effectiveMode = options?.mode ?? scope.mode ?? 'native';
+
+    if (effectiveMode === 'raster') {
+      if (options && options.mode === 'raster') {
+        const raw = options as unknown as Record<string, unknown>;
+        for (const unsupported of [
+          'size',
+          'rotate',
+          'font',
+          'encoding',
+          'codePageNumber',
+          'wrap',
+          'newline',
+        ]) {
+          if (raw[unsupported] !== undefined) {
+            throw new EscposError(
+              'INVALID_ARGUMENT',
+              `Option "${unsupported}" is not supported when mode is "raster"`
+            );
+          }
+        }
+        if (raw.underline === 'double') {
+          throw new EscposError(
+            'INVALID_ARGUMENT',
+            'Option "underline: \'double\'" is not supported when mode is "raster"'
+          );
+        }
+      }
+
+      const rawUnderline = options?.underline ?? scope.underline;
+      const rasterUnderline: RasterUnderline | undefined =
+        rawUnderline === 'double' ? 'single' : rawUnderline;
+      const rasterWidth =
+        options && 'width' in options && options.width !== undefined
+          ? options.width
+          : scope.width;
+      const rasterFontSize =
+        options && 'fontSize' in options && options.fontSize !== undefined
+          ? options.fontSize
+          : scope.fontSize;
+      const rasterLineSpacing =
+        options && 'lineSpacing' in options && options.lineSpacing !== undefined
+          ? options.lineSpacing
+          : scope.lineSpacing;
+
+      const rasterOpts = {
+        paper: options?.paper ?? this.paper,
+        width: rasterWidth,
+        align: options?.align ?? scope.align,
+        bold: options?.bold ?? scope.bold,
+        underline: rasterUnderline,
+        invert: options?.invert ?? scope.invert,
+        fontSize: rasterFontSize,
+        lineSpacing: rasterLineSpacing,
+      };
       this.ops.push({
         kind: 'async',
-        run: () =>
-          Escpos.rasterText(content, {
-            paper: merged.paper,
-            align: merged.align,
-            bold: merged.bold,
-            underline: merged.underline,
-            invert: merged.invert,
-            fontSize: merged.fontSize,
-            lineSpacing: merged.lineSpacing,
-          }),
+        run: () => Escpos.rasterText(content, rasterOpts),
       });
     } else {
-      this.ops.push({ kind: 'sync', run: () => Escpos.text(content, merged) });
+      const nativeOpts: TextOptions = {
+        align: scope.align,
+        bold: scope.bold,
+        underline: scope.underline,
+        invert: scope.invert,
+        rotate: scope.rotate,
+        font: scope.font,
+        size: scope.size,
+        encoding: scope.encoding,
+        codePageNumber: scope.codePageNumber,
+        ...(options as TextOptions | undefined),
+        paper: options?.paper ?? this.paper,
+      };
+      this.ops.push({
+        kind: 'sync',
+        run: () => Escpos.text(content, nativeOpts),
+      });
     }
     return this;
   }

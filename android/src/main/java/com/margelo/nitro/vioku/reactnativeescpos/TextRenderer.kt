@@ -7,11 +7,13 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.Layout
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import com.facebook.proguard.annotations.DoNotStrip
 import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Promise
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Renders arbitrary Unicode text (CJK, Korean, Hindi/Devanagari, Thai, Arabic RTL, Emoji)
@@ -20,6 +22,17 @@ import kotlin.math.max
  */
 @DoNotStrip
 class TextRenderer : HybridTextRendererSpec() {
+  companion object {
+    private const val LUMA_THRESHOLD = 160
+    private const val CHROMA_THRESHOLD = 16
+    private val BAYER_4X4 = arrayOf(
+      intArrayOf(8, 136, 40, 168),
+      intArrayOf(200, 72, 232, 104),
+      intArrayOf(56, 184, 24, 152),
+      intArrayOf(248, 120, 216, 88),
+    )
+  }
+
   override fun renderText(
     text: String,
     options: NativeRasterTextOptions
@@ -36,10 +49,13 @@ class TextRenderer : HybridTextRendererSpec() {
         isUnderlineText = options.underline
       }
 
+      // Resolve physical left/right alignment regardless of RTL paragraph direction so
+      // `align: 'left' | 'right'` behaves identically to iOS CoreText on Arabic/Hebrew text.
+      val isRtlParagraph = TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, 0, text.length)
       val alignment = when (options.align.toInt()) {
         1 -> Layout.Alignment.ALIGN_CENTER
-        2 -> Layout.Alignment.ALIGN_OPPOSITE
-        else -> Layout.Alignment.ALIGN_NORMAL
+        2 -> if (isRtlParagraph) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_OPPOSITE
+        else -> if (isRtlParagraph) Layout.Alignment.ALIGN_OPPOSITE else Layout.Alignment.ALIGN_NORMAL
       }
 
       val paddingV = 4
@@ -64,18 +80,30 @@ class TextRenderer : HybridTextRendererSpec() {
         val widthBytes = (widthDots + 7) / 8
         val packed = ByteArray(widthBytes * heightDots)
 
-        // Threshold slightly above 128 (160) keeps thin anti-aliased strokes crisp on thermal paper.
-        val threshold = 160
+        // Monochrome strokes use threshold 160 for sharpness; chromatic pixels (Color Emoji)
+        // use chroma-boosted 4x4 Bayer dithering matching iOS CoreTextRasterizer.swift.
         for (y in 0 until heightDots) {
           bitmap.getPixels(rowPixels, 0, widthDots, 0, y, widthDots, 1)
           val rowDst = y * widthBytes
+          val bayerRow = BAYER_4X4[y and 3]
           for (x in 0 until widthDots) {
             val argb = rowPixels[x]
             val r = (argb shr 16) and 0xFF
             val g = (argb shr 8) and 0xFF
             val b = argb and 0xFF
             val luma = (77 * r + 150 * g + 29 * b) shr 8
-            if (luma < threshold) {
+            val maxCh = max(r, max(g, b))
+            val minCh = min(r, min(g, b))
+            val chroma = maxCh - minCh
+
+            val isBlack = if (chroma > CHROMA_THRESHOLD) {
+              val effectiveLuma = max(0, luma - (chroma shr 2))
+              effectiveLuma < bayerRow[x and 3]
+            } else {
+              luma < LUMA_THRESHOLD
+            }
+
+            if (isBlack) {
               val byteIdx = rowDst + (x shr 3)
               val bitMask = 0x80 ushr (x and 7)
               packed[byteIdx] = (packed[byteIdx].toInt() or bitMask).toByte()

@@ -47,8 +47,8 @@ add_library(
   ${PACKAGE_NAME}
   SHARED
   src/main/cpp/cpp-adapter.cpp
-  src/main/cpp/HybridEscposEncoder.cpp
-  src/main/cpp/HybridTscEncoder.cpp
+  ../cpp/HybridEscposEncoder.cpp
+  ../cpp/HybridTscEncoder.cpp
 )
 
 # Add Nitrogen specs :)

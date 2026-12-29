@@ -64,6 +64,7 @@ export interface NativePreparedRaster {
 }
 
 export interface EscposEncoder extends HybridObject<{
+  ios: 'c++';
   android: 'c++';
 }> {
   readonly version: string;

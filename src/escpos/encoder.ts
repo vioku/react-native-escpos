@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import { NitroModules } from 'react-native-nitro-modules';
+import { NitroModules, type HybridObject } from 'react-native-nitro-modules';
 import { EscposError, toEscposError } from '../errors';
 import { concatBytes, toArrayBuffer } from '../transport';
 import type {
@@ -34,44 +34,59 @@ import {
   type Underline,
 } from './types';
 
-let cachedNative: NativeEscposEncoder | null = null;
-let cachedTextRenderer: NativeTextRenderer | null = null;
+import {
+  assertFiniteInRange,
+  assertIntInRange,
+  validatePaper,
+} from './validation';
 
-function getNative(): NativeEscposEncoder {
-  if (Platform.OS !== 'android') {
-    throw new EscposError(
-      'UNSUPPORTED_PLATFORM',
-      `@vioku/react-native-escpos only supports Android (current platform: ${Platform.OS})`
-    );
-  }
-  if (!cachedNative) {
-    cachedNative =
-      NitroModules.createHybridObject<NativeEscposEncoder>('EscposEncoder');
-  }
-  return cachedNative;
+interface NativeAccessor<T> {
+  get(): T;
+  setForTests(mock: T | null): void;
 }
 
-function getTextRenderer(): NativeTextRenderer {
-  if (Platform.OS !== 'android') {
-    throw new EscposError(
-      'UNSUPPORTED_PLATFORM',
-      `@vioku/react-native-escpos only supports Android (current platform: ${Platform.OS})`
-    );
-  }
-  if (!cachedTextRenderer) {
-    cachedTextRenderer =
-      NitroModules.createHybridObject<NativeTextRenderer>('TextRenderer');
-  }
-  return cachedTextRenderer;
+function createHybridAccessor<
+  T extends HybridObject<{
+    ios?: 'swift' | 'c++';
+    android?: 'kotlin' | 'c++';
+  }>,
+>(hybridName: string, label: string): NativeAccessor<T> {
+  let cached: T | null = null;
+  return {
+    get(): T {
+      if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
+        throw new EscposError(
+          'UNSUPPORTED_PLATFORM',
+          `@vioku/react-native-escpos ${label} only supports Android and iOS (current platform: ${Platform.OS})`
+        );
+      }
+      if (!cached) {
+        cached = NitroModules.createHybridObject<T>(hybridName);
+      }
+      return cached;
+    },
+    setForTests(mock: T | null): void {
+      cached = mock;
+    },
+  };
 }
+
+const nativeEncoder = createHybridAccessor<NativeEscposEncoder>(
+  'EscposEncoder',
+  'encoder'
+);
+const nativeTextRenderer = createHybridAccessor<NativeTextRenderer>(
+  'TextRenderer',
+  'TextRenderer'
+);
 
 /** @internal Reset or inject native encoder instance (for unit tests). */
 export function __setEscposNativeForTests(
   mock: NativeEscposEncoder | null,
   textRendererMock: NativeTextRenderer | null = null
 ): void {
-  cachedNative = mock;
-  cachedTextRenderer = textRendererMock;
+  nativeEncoder.setForTests(mock);
+  nativeTextRenderer.setForTests(textRendererMock);
 }
 
 const ALIGN_MAP: Record<Align, number> = { left: 0, center: 1, right: 2 };
@@ -137,23 +152,45 @@ function mapCut(cut: boolean | CutOptions | undefined): {
   if (cut === true) {
     return { mode: 1, feedLines: 3 };
   }
+  const feedLines = assertIntInRange(
+    cut.feedLines ?? 3,
+    0,
+    255,
+    'cut.feedLines'
+  );
   return {
     mode: cut.mode === 'full' ? 0 : 1,
-    feedLines: cut.feedLines ?? 3,
+    feedLines,
   };
 }
 
 function toNativeImageOptions(options?: ImageOptions): NativeImageOptions {
-  const paper = resolvePaper(options?.paper);
+  const paper = validatePaper(resolvePaper(options?.paper));
+  const width =
+    options?.width !== undefined
+      ? assertIntInRange(options.width, 1, 65535, 'width')
+      : 0;
+  const threshold = assertIntInRange(
+    options?.threshold ?? 128,
+    0,
+    255,
+    'threshold'
+  );
+  const maxBandHeight = assertIntInRange(
+    options?.maxBandHeight ?? 256,
+    0,
+    65535,
+    'maxBandHeight'
+  );
   const cut = mapCut(options?.cut);
   return {
-    width: options?.width ?? 0,
+    width,
     dotsPerLine: paper.dotsPerLine,
     charsPerLine: paper.charsPerLine,
     align: ALIGN_MAP[options?.align ?? 'center'],
     dither: DITHER_MAP[options?.dither ?? 'floyd-steinberg'],
-    threshold: options?.threshold ?? 128,
-    maxBandHeight: options?.maxBandHeight ?? 256,
+    threshold,
+    maxBandHeight,
     background: BG_MAP[options?.background ?? 'white'],
     cutMode: cut.mode,
     cutFeedLines: cut.feedLines,
@@ -163,7 +200,7 @@ function toNativeImageOptions(options?: ImageOptions): NativeImageOptions {
 export const EscposCore = {
   version(): string {
     try {
-      return getNative().version;
+      return nativeEncoder.get().version;
     } catch (err) {
       throw toEscposError(err);
     }
@@ -171,7 +208,7 @@ export const EscposCore = {
 
   init(): Uint8Array {
     try {
-      return new Uint8Array(getNative().init());
+      return new Uint8Array(nativeEncoder.get().init());
     } catch (err) {
       throw toEscposError(err);
     }
@@ -179,7 +216,8 @@ export const EscposCore = {
 
   feed(lines = 1): Uint8Array {
     try {
-      return new Uint8Array(getNative().feedLines(lines));
+      const validLines = assertIntInRange(lines, 0, 255, 'lines');
+      return new Uint8Array(nativeEncoder.get().feedLines(validLines));
     } catch (err) {
       throw toEscposError(err);
     }
@@ -187,25 +225,35 @@ export const EscposCore = {
 
   feedDots(dots: number): Uint8Array {
     try {
-      return new Uint8Array(getNative().feedDots(dots));
+      const validDots = assertIntInRange(dots, 0, 255, 'dots');
+      return new Uint8Array(nativeEncoder.get().feedDots(validDots));
     } catch (err) {
       throw toEscposError(err);
     }
   },
 
+  /**
+   * Synchronously encodes native ROM text commands (fast, runs on JS thread via JSI).
+   */
   text(content: string, options?: TextOptions): Uint8Array {
     try {
       const size = options?.size ?? 1;
-      const [sizeWidth, sizeHeight] = Array.isArray(size) ? size : [size, size];
-      const paper = resolvePaper(options?.paper);
+      const [rawW, rawH] = Array.isArray(size) ? size : [size, size];
+      const sizeWidth = assertIntInRange(rawW, 1, 8, 'size[0]');
+      const sizeHeight = assertIntInRange(rawH, 1, 8, 'size[1]');
+      const paper = validatePaper(resolvePaper(options?.paper));
       const wrapWidth =
         options?.wrap === true
           ? paper.charsPerLine
           : typeof options?.wrap === 'number'
-            ? options.wrap
+            ? assertIntInRange(options.wrap, 0, 65535, 'wrap')
             : 0;
+      const codePageNumber =
+        options?.codePageNumber !== undefined
+          ? assertIntInRange(options.codePageNumber, 0, 255, 'codePageNumber')
+          : -1;
 
-      const buf = getNative().text(content, {
+      const buf = nativeEncoder.get().text(content, {
         align: ALIGN_MAP[options?.align ?? 'left'],
         bold: options?.bold ?? false,
         underline: mapUnderline(options?.underline),
@@ -215,7 +263,7 @@ export const EscposCore = {
         sizeWidth,
         sizeHeight,
         encoding: ENCODING_MAP[options?.encoding ?? 'cp437'],
-        codePageNumber: options?.codePageNumber ?? -1,
+        codePageNumber,
         wrapWidth,
         newline: options?.newline ?? true,
       });
@@ -234,9 +282,9 @@ export const EscposCore = {
           'hr character must not be empty'
         );
       }
-      const paper = resolvePaper(options?.paper);
+      const paper = validatePaper(resolvePaper(options?.paper));
       return new Uint8Array(
-        getNative().hr(codePoint, paper.dotsPerLine, paper.charsPerLine)
+        nativeEncoder.get().hr(codePoint, paper.dotsPerLine, paper.charsPerLine)
       );
     } catch (err) {
       throw toEscposError(err);
@@ -245,8 +293,13 @@ export const EscposCore = {
 
   row(left: string, right: string, options?: RowOptions): Uint8Array {
     try {
-      const paper = resolvePaper(options?.paper);
-      const buf = getNative().row(left, right, {
+      const paper = validatePaper(resolvePaper(options?.paper));
+      const gap = assertIntInRange(options?.gap ?? 1, 0, 255, 'gap');
+      const codePageNumber =
+        options?.codePageNumber !== undefined
+          ? assertIntInRange(options.codePageNumber, 0, 255, 'codePageNumber')
+          : -1;
+      const buf = nativeEncoder.get().row(left, right, {
         dotsPerLine: paper.dotsPerLine,
         charsPerLine: paper.charsPerLine,
         bold: options?.bold ?? false,
@@ -254,8 +307,8 @@ export const EscposCore = {
         invert: options?.invert ?? false,
         font: FONT_MAP[options?.font ?? 'A'],
         encoding: ENCODING_MAP[options?.encoding ?? 'cp437'],
-        codePageNumber: options?.codePageNumber ?? -1,
-        gap: options?.gap ?? 1,
+        codePageNumber,
+        gap,
       });
       return new Uint8Array(buf);
     } catch (err) {
@@ -263,30 +316,55 @@ export const EscposCore = {
     }
   },
 
+  /**
+   * Synchronously lays out and encodes a multi-column table in Rust (runs on JS thread
+   * so `ReceiptBuilder.buildSync()` stays synchronous; keep very large tables reasonable in row count).
+   */
   table(spec: TableSpec): Uint8Array {
     try {
-      const paper = resolvePaper(spec.paper);
+      const paper = validatePaper(resolvePaper(spec.paper));
+      const columnGap = assertIntInRange(
+        spec.columnGap ?? 1,
+        0,
+        255,
+        'columnGap'
+      );
+      const codePageNumber =
+        spec.codePageNumber !== undefined
+          ? assertIntInRange(spec.codePageNumber, 0, 255, 'codePageNumber')
+          : null;
+      for (let i = 0; i < spec.columns.length; i += 1) {
+        const colWidth = spec.columns[i]?.width;
+        if (colWidth !== undefined) {
+          assertIntInRange(colWidth, 1, 65535, `columns[${i}].width`);
+        }
+      }
       const payload = JSON.stringify({
         columns: spec.columns,
         rows: spec.rows,
         dotsPerLine: paper.dotsPerLine,
         charsPerLine: paper.charsPerLine,
         separator: spec.separator === false ? null : (spec.separator ?? '-'),
-        columnGap: spec.columnGap ?? 1,
+        columnGap,
         headerBold: spec.headerBold ?? true,
         encoding: spec.encoding ?? 'cp437',
-        codePageNumber: spec.codePageNumber ?? null,
+        codePageNumber,
       });
-      return new Uint8Array(getNative().tableJson(payload));
+      return new Uint8Array(nativeEncoder.get().tableJson(payload));
     } catch (err) {
       throw toEscposError(err);
     }
   },
 
+  /**
+   * Synchronously encodes a QR code (`native` printer command or `raster` bitmap).
+   * Note: `mode: 'raster'` generates the QR bitmap synchronously in Rust on the JS thread.
+   */
   qr(data: string, options?: QrOptions): Uint8Array {
     try {
-      const buf = getNative().qr(data, {
-        size: options?.size ?? 6,
+      const size = assertIntInRange(options?.size ?? 6, 1, 16, 'qr.size');
+      const buf = nativeEncoder.get().qr(data, {
+        size,
         level: QR_LEVEL_MAP[options?.level ?? 'M'],
         align: ALIGN_MAP[options?.align ?? 'center'],
         mode: QR_MODE_MAP[options?.mode ?? 'native'],
@@ -299,10 +377,22 @@ export const EscposCore = {
 
   barcode(data: string, options?: BarcodeOptions): Uint8Array {
     try {
-      const buf = getNative().barcode(data, {
+      const width = assertIntInRange(
+        options?.width ?? 2,
+        2,
+        6,
+        'barcode.width'
+      );
+      const height = assertIntInRange(
+        options?.height ?? 64,
+        1,
+        255,
+        'barcode.height'
+      );
+      const buf = nativeEncoder.get().barcode(data, {
         format: BARCODE_FORMAT_MAP[options?.format ?? 'code128'],
-        width: options?.width ?? 2,
-        height: options?.height ?? 64,
+        width,
+        height,
         hriPosition: HRI_POS_MAP[options?.hriPosition ?? 'below'],
         hriFont: FONT_MAP[options?.hriFont ?? 'A'],
         align: ALIGN_MAP[options?.align ?? 'center'],
@@ -315,9 +405,8 @@ export const EscposCore = {
 
   cut(options?: CutOptions): Uint8Array {
     try {
-      const mode = options?.mode === 'full' ? 0 : 1;
-      const feedLines = options?.feedLines ?? 3;
-      return new Uint8Array(getNative().cut(mode, feedLines));
+      const cut = mapCut(options ?? true);
+      return new Uint8Array(nativeEncoder.get().cut(cut.mode, cut.feedLines));
     } catch (err) {
       throw toEscposError(err);
     }
@@ -325,13 +414,20 @@ export const EscposCore = {
 
   drawer(options?: DrawerOptions): Uint8Array {
     try {
-      return new Uint8Array(
-        getNative().drawer(
-          options?.pin ?? 0,
-          options?.onMs ?? 100,
-          options?.offMs ?? 200
-        )
+      const pin = assertIntInRange(options?.pin ?? 0, 0, 1, 'drawer.pin');
+      const onMs = assertIntInRange(
+        options?.onMs ?? 100,
+        0,
+        65535,
+        'drawer.onMs'
       );
+      const offMs = assertIntInRange(
+        options?.offMs ?? 200,
+        0,
+        65535,
+        'drawer.offMs'
+      );
+      return new Uint8Array(nativeEncoder.get().drawer(pin, onMs, offMs));
     } catch (err) {
       throw toEscposError(err);
     }
@@ -339,7 +435,16 @@ export const EscposCore = {
 
   beep(count = 1, durationUnits = 2): Uint8Array {
     try {
-      return new Uint8Array(getNative().beep(count, durationUnits));
+      const validCount = assertIntInRange(count, 1, 9, 'beep.count');
+      const validDuration = assertIntInRange(
+        durationUnits,
+        1,
+        9,
+        'beep.durationUnits'
+      );
+      return new Uint8Array(
+        nativeEncoder.get().beep(validCount, validDuration)
+      );
     } catch (err) {
       throw toEscposError(err);
     }
@@ -347,7 +452,7 @@ export const EscposCore = {
 
   selfTest(): Uint8Array {
     try {
-      return new Uint8Array(getNative().selfTest());
+      return new Uint8Array(nativeEncoder.get().selfTest());
     } catch (err) {
       throw toEscposError(err);
     }
@@ -355,7 +460,7 @@ export const EscposCore = {
 
   status(request: StatusRequest = 'paperRoll'): Uint8Array {
     try {
-      return new Uint8Array(getNative().status(STATUS_MAP[request]));
+      return new Uint8Array(nativeEncoder.get().status(STATUS_MAP[request]));
     } catch (err) {
       throw toEscposError(err);
     }
@@ -368,21 +473,48 @@ export const EscposCore = {
   concat: concatBytes,
 
   /**
-   * Synchronously encodes a pre-decoded `RasterImage` (from `prepareImage()`) into ESC/POS raster bytes.
+   * Synchronously encodes a pre-decoded `RasterImage` (from `prepareImage()` / `prepareText()`)
+   * into ESC/POS `GS v 0` raster bytes on the JS thread (zero decode/dither work).
    */
   encodeRaster(raster: RasterImage, options?: ImageOptions): Uint8Array {
     try {
-      const cut = mapCut(options?.cut);
-      const buf = getNative().encodeRaster(
-        toArrayBuffer(raster.data),
+      const widthDots = assertIntInRange(
         raster.widthDots,
-        raster.heightDots,
-        raster.widthBytes,
-        ALIGN_MAP[options?.align ?? 'center'],
-        options?.maxBandHeight ?? 256,
-        cut.mode,
-        cut.feedLines
+        1,
+        65535,
+        'raster.widthDots'
       );
+      const heightDots = assertIntInRange(
+        raster.heightDots,
+        1,
+        65535,
+        'raster.heightDots'
+      );
+      const widthBytes = assertIntInRange(
+        raster.widthBytes,
+        1,
+        65535,
+        'raster.widthBytes'
+      );
+      const maxBandHeight = assertIntInRange(
+        options?.maxBandHeight ?? 256,
+        0,
+        65535,
+        'maxBandHeight'
+      );
+      const cut = mapCut(options?.cut);
+      const buf = nativeEncoder
+        .get()
+        .encodeRaster(
+          toArrayBuffer(raster.data),
+          widthDots,
+          heightDots,
+          widthBytes,
+          ALIGN_MAP[options?.align ?? 'center'],
+          maxBandHeight,
+          cut.mode,
+          cut.feedLines
+        );
       return new Uint8Array(buf);
     } catch (err) {
       throw toEscposError(err);
@@ -390,7 +522,7 @@ export const EscposCore = {
   },
 
   /**
-   * Decodes, resizes, and dithers a PNG/JPEG image once into a reusable `RasterImage`.
+   * Decodes, resizes, and dithers a PNG/JPEG image off the JS thread into a reusable `RasterImage`.
    */
   async prepareImage(
     source: Uint8Array | string,
@@ -400,11 +532,10 @@ export const EscposCore = {
       const nativeOpts = toNativeImageOptions(options);
       const res =
         typeof source === 'string'
-          ? await getNative().prepareImageBase64(source, nativeOpts)
-          : await getNative().prepareImageBytes(
-              toArrayBuffer(source),
-              nativeOpts
-            );
+          ? await nativeEncoder.get().prepareImageBase64(source, nativeOpts)
+          : await nativeEncoder
+              .get()
+              .prepareImageBytes(toArrayBuffer(source), nativeOpts);
       return new RasterImage(
         res.widthDots,
         res.heightDots,
@@ -417,7 +548,8 @@ export const EscposCore = {
   },
 
   /**
-   * Encodes a PNG/JPEG (`Uint8Array` or base64 `string`) or cached `RasterImage` into ESC/POS raster bytes.
+   * Encodes a PNG/JPEG (`Uint8Array` or base64 `string`) off the JS thread, or encodes a cached
+   * `RasterImage` directly into ESC/POS raster bytes.
    */
   async image(
     source: ImageSource,
@@ -430,11 +562,10 @@ export const EscposCore = {
       const nativeOpts = toNativeImageOptions(options);
       const buf =
         typeof source === 'string'
-          ? await getNative().encodeImageBase64(source, nativeOpts)
-          : await getNative().encodeImageBytes(
-              toArrayBuffer(source),
-              nativeOpts
-            );
+          ? await nativeEncoder.get().encodeImageBase64(source, nativeOpts)
+          : await nativeEncoder
+              .get()
+              .encodeImageBytes(toArrayBuffer(source), nativeOpts);
       return new Uint8Array(buf);
     } catch (err) {
       throw toEscposError(err, 'INVALID_IMAGE');
@@ -442,24 +573,42 @@ export const EscposCore = {
   },
 
   /**
-   * Renders arbitrary Unicode text (Japanese, Chinese, Korean, Hindi, Arabic, Thai, Emoji)
-   * into a reusable `RasterImage` using Android's native text layout engine.
+   * Renders arbitrary Unicode text (Japanese, Chinese, Korean, Hindi, Arabic, Thai, Color Emoji)
+   * off the JS thread into a reusable `RasterImage` using the platform's native text layout engine
+   * (Android StaticLayout / iOS CoreText).
    */
   async prepareText(
     content: string,
     options?: RasterTextOptions
   ): Promise<RasterImage> {
     try {
-      const paper = resolvePaper(options?.paper);
-      const widthDots = options?.width ?? paper.dotsPerLine;
-      const res = await getTextRenderer().renderText(content, {
+      const paper = validatePaper(resolvePaper(options?.paper));
+      const widthDots = assertIntInRange(
+        options?.width ?? paper.dotsPerLine,
+        8,
+        2048,
+        'width'
+      );
+      const fontSize = assertFiniteInRange(
+        options?.fontSize ?? 24,
+        8,
+        160,
+        'fontSize'
+      );
+      const lineSpacing = assertFiniteInRange(
+        options?.lineSpacing ?? 1.15,
+        0.8,
+        3.0,
+        'lineSpacing'
+      );
+      const res = await nativeTextRenderer.get().renderText(content, {
         widthDots,
-        fontSize: options?.fontSize ?? 24,
+        fontSize,
         bold: options?.bold ?? false,
         underline: mapUnderline(options?.underline) > 0,
         invert: options?.invert ?? false,
         align: ALIGN_MAP[options?.align ?? 'left'],
-        lineSpacing: options?.lineSpacing ?? 1.15,
+        lineSpacing,
       });
       return new RasterImage(
         res.widthDots,
@@ -473,17 +622,23 @@ export const EscposCore = {
   },
 
   /**
-   * Renders arbitrary Unicode text directly to ESC/POS `GS v 0` raster bytes.
+   * Renders arbitrary Unicode text off the JS thread directly to ESC/POS `GS v 0` raster bytes.
    * Works on any thermal printer regardless of firmware font ROM.
    */
   async rasterText(
     content: string,
     options?: RasterTextOptions
   ): Promise<Uint8Array> {
+    const maxBandHeight = assertIntInRange(
+      options?.maxBandHeight ?? 256,
+      0,
+      65535,
+      'maxBandHeight'
+    );
     const raster = await EscposCore.prepareText(content, options);
     return EscposCore.encodeRaster(raster, {
       align: 'left', // Alignment is already rendered inside the full-width bitmap
-      maxBandHeight: options?.maxBandHeight ?? 256,
+      maxBandHeight,
       cut: options?.cut,
     });
   },

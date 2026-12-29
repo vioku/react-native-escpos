@@ -1,6 +1,7 @@
 export type Align = 'left' | 'center' | 'right';
 export type Font = 'A' | 'B';
 export type Underline = 'none' | 'single' | 'double' | boolean;
+export type RasterUnderline = 'none' | 'single' | boolean;
 export type TextScale = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 export type TextSize = TextScale | [TextScale, TextScale];
 export type Encoding =
@@ -32,29 +33,46 @@ export interface TextOptions {
   paper?: PaperConfig;
 }
 
-export interface ReceiptTextOptions extends TextOptions {
-  /**
-   * Rendering mode in `ReceiptBuilder`:
-   * - `'native'` (default): fast printer ROM text commands
-   * - `'raster'`: renders via Android native text layout (supports Japanese, Chinese, Korean, Hindi, Arabic, Thai, Emoji on any printer)
-   */
-  mode?: TextRenderMode;
-  /** Font size in pixels when `mode: 'raster'` (default: `24`). */
-  fontSize?: number;
-  /** Line spacing multiplier when `mode: 'raster'` (default: `1.15`). */
-  lineSpacing?: number;
+export interface ReceiptNativeTextOptions extends TextOptions {
+  /** Fast printer ROM text commands (default). */
+  mode?: 'native';
+  fontSize?: never;
+  lineSpacing?: never;
+  width?: never;
 }
+
+export interface ReceiptRasterTextOptions extends Omit<
+  RasterTextOptions,
+  'cut' | 'maxBandHeight'
+> {
+  /**
+   * Renders via native OS text layout (Android StaticLayout / iOS CoreText;
+   * supports Japanese, Chinese, Korean, Hindi, Arabic, Thai, and Color Emoji on any printer).
+   */
+  mode: 'raster';
+  rotate?: never;
+  font?: never;
+  size?: never;
+  encoding?: never;
+  codePageNumber?: never;
+  wrap?: never;
+  newline?: never;
+}
+
+export type ReceiptTextOptions =
+  ReceiptNativeTextOptions | ReceiptRasterTextOptions;
 
 export interface RasterTextOptions {
   paper?: PaperConfig;
+  /** Raster width in dots (`8`–`2048`, default: `paper.dotsPerLine`). */
   width?: number;
   align?: Align;
   bold?: boolean;
-  underline?: Underline;
+  underline?: RasterUnderline;
   invert?: boolean;
-  /** Font size in pixels (default: `24`). */
+  /** Font size in pixels (`8`–`160`, default: `24`). */
   fontSize?: number;
-  /** Line spacing multiplier (default: `1.15`). */
+  /** Line spacing multiplier (`0.8`–`3.0`, default: `1.15`). */
   lineSpacing?: number;
   /** Maximum dots per `GS v 0` raster band (default: `256`). */
   maxBandHeight?: number;
