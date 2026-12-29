@@ -531,6 +531,28 @@ final class BleManagerTests: XCTestCase {
       )
     )
     XCTAssertEqual(expiringTracker.trackedPeripheralCount, 0)
+
+    // 6. Extending a live allowance on fresh connect() protects long connect timeouts (> default TTL)
+    //    without resurrecting already-expired entries
+    var longConnectTracker = BleDisconnectTracker(ttlNs: 10_000)
+    let longId = UUID()
+    longConnectTracker.recordCancel(for: longId, nowNs: 1_000)
+    longConnectTracker.extendAllowance(for: longId, minRemainingNs: 120_000, nowNs: 3_000)
+    // Still live at t = 60_000 (past original 11_000 TTL, inside extended 123_000 window)
+    XCTAssertTrue(
+      longConnectTracker.shouldConsumeDidDisconnect(
+        for: longId,
+        hasActiveWaiter: false,
+        isConnectingActivePeripheral: true,
+        hasActivePeripheral: true,
+        nowNs: 60_000
+      )
+    )
+    // Already-expired entry is never resurrected by extendAllowance
+    let expiredId = UUID()
+    longConnectTracker.recordCancel(for: expiredId, nowNs: 1_000)
+    longConnectTracker.extendAllowance(for: expiredId, minRemainingNs: 120_000, nowNs: 20_000)
+    XCTAssertEqual(longConnectTracker.trackedPeripheralCount, 0)
   }
 
   func testDisconnectSignalImmediatelyAbortsInFlightRetryBackoff() {

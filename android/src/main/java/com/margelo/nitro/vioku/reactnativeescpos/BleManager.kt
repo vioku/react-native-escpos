@@ -22,7 +22,6 @@ import com.margelo.nitro.NitroModules
 import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.NullType
 import com.margelo.nitro.core.Promise
-import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
@@ -303,13 +302,7 @@ class BleManager : HybridBleManagerSpec() {
         if (trimmed.isEmpty()) {
           null
         } else {
-          val uuid = try {
-            UUID.fromString(trimmed)
-          } catch (_: IllegalArgumentException) {
-            throw IllegalArgumentException(
-              "[ESCPOS_ERR:INVALID_ARGUMENT] Invalid BLE service UUID filter: $raw"
-            )
-          }
+          val uuid = BleConnection.parseBleUuid(trimmed, "serviceUuids")
           ScanFilter.Builder().setServiceUuid(ParcelUuid(uuid)).build()
         }
       }

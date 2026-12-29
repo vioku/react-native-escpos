@@ -50,6 +50,31 @@ internal class BleConnection(
     private const val GATT_ERROR_133 = 133
     private const val READ_QUEUE_CAPACITY = 256
 
+    private const val BLE_BASE_UUID_SUFFIX = "-0000-1000-8000-00805f9b34fb"
+    private val SHORT_HEX_RE = Regex("^[0-9a-fA-F]{4}$|^[0-9a-fA-F]{8}$")
+
+    /**
+     * Parses a 16-bit (`4 hex`), 32-bit (`8 hex`), or full 128-bit BLE UUID into [UUID],
+     * expanding short forms with the Bluetooth SIG Base UUID for Android/iOS parity.
+     */
+    internal fun parseBleUuid(raw: String, fieldName: String): UUID {
+      val trimmed = raw.trim()
+      val expanded = when {
+        trimmed.length == 4 && SHORT_HEX_RE.matches(trimmed) ->
+          "0000${trimmed.lowercase()}$BLE_BASE_UUID_SUFFIX"
+        trimmed.length == 8 && SHORT_HEX_RE.matches(trimmed) ->
+          "${trimmed.lowercase()}$BLE_BASE_UUID_SUFFIX"
+        else -> trimmed
+      }
+      return try {
+        UUID.fromString(expanded)
+      } catch (_: IllegalArgumentException) {
+        throw IllegalArgumentException(
+          "[ESCPOS_ERR:INVALID_ARGUMENT] Invalid BLE UUID for $fieldName: $raw"
+        )
+      }
+    }
+
     private val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
     private val EXCLUDED_SYSTEM_SERVICES: Set<UUID> = setOf(
       UUID.fromString("00001800-0000-1000-8000-00805F9B34FB"), // Generic Access
@@ -735,13 +760,7 @@ internal class BleConnection(
   private fun parseOptionalUuid(raw: String, fieldName: String): UUID? {
     val trimmed = raw.trim()
     if (trimmed.isEmpty()) return null
-    return try {
-      UUID.fromString(trimmed)
-    } catch (_: IllegalArgumentException) {
-      throw IllegalArgumentException(
-        "[ESCPOS_ERR:INVALID_ARGUMENT] Invalid UUID for $fieldName: $raw"
-      )
-    }
+    return parseBleUuid(trimmed, fieldName)
   }
 
   private class GattStatusException(val status: Int) :

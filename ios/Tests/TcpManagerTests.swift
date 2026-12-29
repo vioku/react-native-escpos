@@ -1,9 +1,70 @@
+import Darwin
 import Foundation
 import Network
 import NitroModules
 import XCTest
 import dnssd
 @testable import ViokuReactNativeEscpos
+
+// MARK: - Deterministic Closed Loopback Port (Zero Teardown / Port-Reuse Flakes)
+
+/// Reserves an ephemeral IPv4 loopback port via POSIX `bind()` WITHOUT calling `listen()`.
+/// While open, no other socket can reuse the port and the kernel immediately rejects every
+/// incoming TCP SYN with `RST` (`ECONNREFUSED`), eliminating `NWListener.cancel()` teardown races.
+private final class ClosedLoopbackPort {
+  private let fd: Int32
+  let port: Int
+
+  init() throws {
+    let sock = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+    guard sock >= 0 else {
+      throw NSError(domain: "ClosedLoopbackPort", code: Int(errno), userInfo: [
+        NSLocalizedDescriptionKey: "socket() failed with errno \(errno)"
+      ])
+    }
+
+    var addr = sockaddr_in()
+    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = 0
+    addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+
+    let bindResult = withUnsafePointer(to: &addr) { ptr in
+      ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+        Darwin.bind(sock, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+      }
+    }
+    guard bindResult == 0 else {
+      let err = errno
+      Darwin.close(sock)
+      throw NSError(domain: "ClosedLoopbackPort", code: Int(err), userInfo: [
+        NSLocalizedDescriptionKey: "bind() failed with errno \(err)"
+      ])
+    }
+
+    var boundAddr = sockaddr_in()
+    var addrLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let nameResult = withUnsafeMutablePointer(to: &boundAddr) { ptr in
+      ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+        Darwin.getsockname(sock, sockPtr, &addrLen)
+      }
+    }
+    guard nameResult == 0 else {
+      let err = errno
+      Darwin.close(sock)
+      throw NSError(domain: "ClosedLoopbackPort", code: Int(err), userInfo: [
+        NSLocalizedDescriptionKey: "getsockname() failed with errno \(err)"
+      ])
+    }
+
+    self.fd = sock
+    self.port = Int(UInt16(bigEndian: boundAddr.sin_port))
+  }
+
+  deinit {
+    Darwin.close(fd)
+  }
+}
 
 // MARK: - Lightweight Local TCP Mock Server (NWListener)
 
@@ -107,22 +168,6 @@ private final class MockTcpPrinterServer: @unchecked Sendable {
 
   func hasSeenEof() -> Bool {
     lock.withLock { sawEof }
-  }
-
-  func sendToAllClients(_ data: Data, closeAfter: Bool = false) {
-    let activeClients = lock.withLock { clients }
-    for conn in activeClients {
-      conn.send(
-        content: data,
-        contentContext: closeAfter ? .finalMessage : .defaultMessage,
-        isComplete: closeAfter,
-        completion: .contentProcessed { _ in
-          if closeAfter {
-            conn.cancel()
-          }
-        }
-      )
-    }
   }
 
   func closeAllClients() {
@@ -553,13 +598,15 @@ final class TcpManagerTests: XCTestCase {
     )
     XCTAssertTrue(reachable)
 
-    // Stop server so port refuses connections -> ping returns false cleanly
+    // Stop open server and probe a deterministically closed loopback port -> ping returns false
     server.stop()
+    let closedReservation = try ClosedLoopbackPort()
+    defer { _ = closedReservation }
 
     let unreachable = try awaitPromise(
       try manager.ping(
         host: "127.0.0.1",
-        options: NativeTcpConnectOptions(port: Double(openPort), timeoutMs: 1_000, keepAlive: true, noDelay: true)
+        options: NativeTcpConnectOptions(port: Double(closedReservation.port), timeoutMs: 1_000, keepAlive: true, noDelay: true)
       )
     )
     XCTAssertFalse(unreachable)
@@ -585,9 +632,9 @@ final class TcpManagerTests: XCTestCase {
   }
 
   func testConnectFailureEmitsConnectionFailedAndStructuredError() throws {
-    let server = try MockTcpPrinterServer()
-    let closedPort = server.port
-    server.stop()
+    let closedReservation = try ClosedLoopbackPort()
+    defer { _ = closedReservation }
+    let closedPort = closedReservation.port
 
     let manager = TcpManager()
     defer { manager.dispose() }

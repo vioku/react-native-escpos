@@ -557,6 +557,20 @@ struct BleDisconnectTracker: Sendable {
     pendingExpiries.removeValue(forKey: peripheralId)
   }
 
+  /// Extends any currently live cancel allowance for `peripheralId` to at least `minRemainingNs`
+  /// when a fresh `connect()` begins (so a long `timeoutMs` up to 120 s remains protected against
+  /// a late `didDisconnectPeripheral` from a prior cancel, without resurrecting expired entries).
+  mutating func extendAllowance(
+    for peripheralId: UUID,
+    minRemainingNs: UInt64,
+    nowNs: UInt64 = DispatchTime.now().uptimeNanoseconds
+  ) {
+    pruneExpired(nowNs: nowNs)
+    guard let existing = pendingExpiries[peripheralId], !existing.isEmpty else { return }
+    let minExpiry = nowNs &+ minRemainingNs
+    pendingExpiries[peripheralId] = existing.map { max($0, minExpiry) }
+  }
+
   mutating func reset() {
     pendingExpiries.removeAll()
   }

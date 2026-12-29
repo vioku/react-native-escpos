@@ -133,13 +133,17 @@ describe('Ble and createBlePrinter', () => {
     expect(states).toEqual([false, true]);
 
     const uuid = '550E8400-E29B-41D4-A716-446655440000';
-    const dev = await Ble.connect(uuid, { serviceUuid: '18F0' });
+    const dev = await Ble.connect(uuid, {
+      serviceUuid: '18F0',
+      writeCharacteristicUuid: '2AF1',
+      notifyCharacteristicUuid: '00002AF0',
+    });
     expect(dev.address).toBe(uuid);
     expect(mockBle.connect).toHaveBeenCalledWith(uuid, {
       timeoutMs: 10000,
-      serviceUuid: '18F0',
-      writeCharacteristicUuid: '',
-      notifyCharacteristicUuid: '',
+      serviceUuid: '000018f0-0000-1000-8000-00805f9b34fb',
+      writeCharacteristicUuid: '00002af1-0000-1000-8000-00805f9b34fb',
+      notifyCharacteristicUuid: '00002af0-0000-1000-8000-00805f9b34fb',
       mtu: 512,
       autoRetry: true,
     });
@@ -188,7 +192,7 @@ describe('Ble and createBlePrinter', () => {
       code: 'INVALID_ARGUMENT',
     });
 
-    // Accepts 16-bit, 32-bit, and 128-bit UUID filters cleanly
+    // Expands 16-bit and 32-bit UUID filters to canonical 128-bit form for Android/iOS parity
     await Ble.startScan({
       timeoutMs: 5000,
       serviceUuids: [
@@ -200,9 +204,9 @@ describe('Ble and createBlePrinter', () => {
     expect(mockBle.startScan).toHaveBeenCalledWith({
       timeoutMs: 5000,
       serviceUuids: [
-        '18F0',
-        '0000FFF0',
-        '49535343-FE7D-4AE5-8FA9-9FAFD205E455',
+        '000018f0-0000-1000-8000-00805f9b34fb',
+        '0000fff0-0000-1000-8000-00805f9b34fb',
+        '49535343-fe7d-4ae5-8fa9-9fafd205e455',
       ],
     });
   });

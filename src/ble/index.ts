@@ -101,6 +101,8 @@ function assertValidAddress(address: string): string {
   return trimmed;
 }
 
+const BLE_BASE_UUID_SUFFIX = '-0000-1000-8000-00805f9b34fb';
+
 function assertOptionalBleUuid(raw: string, fieldName: string): string {
   const trimmed = raw.trim();
   if (!trimmed) {
@@ -112,7 +114,15 @@ function assertOptionalBleUuid(raw: string, fieldName: string): string {
       `Invalid BLE UUID for ${fieldName}: "${raw}"`
     );
   }
-  return trimmed;
+  // Expand 16-bit (4-hex) and 32-bit (8-hex) Bluetooth SIG short UUIDs to canonical 128-bit
+  // form so both Android `UUID.fromString()` and iOS `CBUUID(string:)` accept them identically.
+  if (trimmed.length === 4) {
+    return `0000${trimmed.toLowerCase()}${BLE_BASE_UUID_SUFFIX}`;
+  }
+  if (trimmed.length === 8) {
+    return `${trimmed.toLowerCase()}${BLE_BASE_UUID_SUFFIX}`;
+  }
+  return trimmed.toLowerCase();
 }
 
 function assertValidMtu(mtu: number): number {

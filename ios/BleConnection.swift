@@ -205,6 +205,14 @@ final class BleConnection: @unchecked Sendable {
           self.failConnectOnQueue(err)
         }
 
+        // If a prior cancel allowance is still live for this peripheral, extend its TTL to cover
+        // this fresh connect's full timeout window (e.g. up to 120 s) so a late disconnect from
+        // the previous cancel can never kill a slow fresh connection attempt.
+        disconnectTracker.extendAllowance(
+          for: peripheral.identifier,
+          minRemainingNs: UInt64(max(config.timeoutMs, 0)) * 1_000_000
+        )
+
         central.connect(peripheral, options: nil)
       }
     }
