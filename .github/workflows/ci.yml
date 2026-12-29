@@ -161,7 +161,7 @@ jobs:
 
   ios-engine:
     name: iOS (Engine, TCP, BLE, XCTest & arm64)
-    runs-on: macos-15
+    runs-on: macos-15-intel
 
     env:
       PINNED_XCODE_VERSION: "16.4"
