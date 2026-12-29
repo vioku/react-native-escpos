@@ -31,6 +31,7 @@ export interface NativeBleConnectOptions {
 }
 
 export interface BleManager extends HybridObject<{
+  ios: 'swift';
   android: 'kotlin';
 }> {
   isSupported(): boolean;
@@ -60,4 +61,5 @@ export interface BleManager extends HybridObject<{
   onConnectionFailed(
     callback: (address: string, reason: string) => void
   ): () => void;
+  onBluetoothStateChanged(callback: (enabled: boolean) => void): () => void;
 }

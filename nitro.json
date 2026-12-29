@@ -9,6 +9,10 @@
   },
   "autolinking": {
     "BleManager": {
+      "ios": {
+        "language": "swift",
+        "implementationClassName": "BleManager"
+      },
       "android": {
         "language": "kotlin",
         "implementationClassName": "BleManager"

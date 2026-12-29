@@ -283,6 +283,71 @@ export interface BleScanResult {
 }
 
 /**
+ * Tracks BLE hardware support and enabled state across both Android and iOS
+ * with automatic listener cleanup (does not depend on Android-only SPP Bluetooth).
+ */
+export function useBleState(): BluetoothStateResult {
+  const supported = Ble.isSupported();
+  const [enabled, setEnabled] = useState(false);
+  const [loading, setLoading] = useState(supported);
+
+  const refresh = useCallback(async () => {
+    if (!supported) {
+      setEnabled(false);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    try {
+      const state = await Ble.isEnabled();
+      setEnabled(state);
+    } finally {
+      setLoading(false);
+    }
+  }, [supported]);
+
+  useEffect(() => {
+    if (!supported) {
+      return;
+    }
+    refresh().catch(() => {});
+    return Ble.on('bluetoothStateChanged', ({ enabled: next }) => {
+      setEnabled(next);
+    });
+  }, [supported, refresh]);
+
+  const requestEnable = useCallback(async () => {
+    const ok = await Ble.requestEnable();
+    setEnabled(ok);
+    return ok;
+  }, []);
+
+  const requestPermissions = useCallback(() => {
+    return Ble.requestPermissions();
+  }, []);
+
+  return {
+    supported,
+    enabled,
+    loading,
+    refresh,
+    requestEnable,
+    requestPermissions,
+  };
+}
+
+/** @internal Maps a native BLE `scanFailed` event to a structured `EscposError`. */
+export function mapBleScanError(code: number, reason: string): EscposError {
+  if (code === -2) {
+    return new EscposError('PERMISSION_DENIED', reason);
+  }
+  if (code === -1) {
+    return new EscposError('BLUETOOTH_DISABLED', reason);
+  }
+  return new EscposError('INTERNAL_ERROR', `${reason} (code=${code})`);
+}
+
+/**
  * Manages active BLE scanning with deduplicated discovered devices and automatic cleanup.
  */
 export function useBleScan(): BleScanResult {
@@ -310,7 +375,7 @@ export function useBleScan(): BleScanResult {
     });
     const unsubFailed = Ble.on('scanFailed', ({ code, reason }) => {
       setScanning(false);
-      setError(new EscposError('INTERNAL_ERROR', `${reason} (code=${code})`));
+      setError(mapBleScanError(code, reason));
     });
 
     return () => {

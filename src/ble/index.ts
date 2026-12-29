@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import { NitroModules } from 'react-native-nitro-modules';
 import { Bluetooth } from '../bluetooth';
 import { EscposError, toEscposError } from '../errors';
+import { assertIntInRange } from '../escpos/validation';
 import {
   toArrayBuffer,
   type PrinterTransport,
@@ -49,10 +50,10 @@ export interface BleEventMap {
 let cachedNative: NativeBleManager | null = null;
 
 function getNative(): NativeBleManager {
-  if (Platform.OS !== 'android') {
+  if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
     throw new EscposError(
       'UNSUPPORTED_PLATFORM',
-      `@vioku/react-native-escpos only supports Android (current platform: ${Platform.OS})`
+      `@vioku/react-native-escpos BLE transport only supports Android and iOS (current platform: ${Platform.OS})`
     );
   }
   if (!cachedNative) {
@@ -88,9 +89,53 @@ const DEFAULT_WRITE: Required<WriteOptions> = {
   delayMs: 0,
 };
 
+const MAX_SCAN_TIMEOUT_MS = 300_000;
+const MAX_CONNECT_TIMEOUT_MS = 120_000;
+const MAX_READ_TIMEOUT_MS = 600_000;
+const MAX_CHUNK_SIZE = 65_536;
+const MAX_DELAY_MS = 60_000;
+const MIN_ATT_MTU = 23;
+const MAX_ATT_MTU = 517;
+
+const BLE_UUID_RE =
+  /^([0-9a-fA-F]{4}|[0-9a-fA-F]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/;
+
+function assertValidAddress(address: string): string {
+  const trimmed = address.trim();
+  if (!trimmed) {
+    throw new EscposError('INVALID_ARGUMENT', 'BLE address must not be empty');
+  }
+  return trimmed;
+}
+
+function assertOptionalBleUuid(raw: string, fieldName: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return '';
+  }
+  if (!BLE_UUID_RE.test(trimmed)) {
+    throw new EscposError(
+      'INVALID_ARGUMENT',
+      `Invalid BLE UUID for ${fieldName}: "${raw}"`
+    );
+  }
+  return trimmed;
+}
+
+function assertValidMtu(mtu: number): number {
+  assertIntInRange(mtu, 0, MAX_ATT_MTU, 'mtu');
+  if (mtu !== 0 && mtu < MIN_ATT_MTU) {
+    throw new EscposError(
+      'INVALID_ARGUMENT',
+      `mtu must be 0 (auto) or an integer in ${MIN_ATT_MTU}..=${MAX_ATT_MTU} (got ${mtu})`
+    );
+  }
+  return mtu;
+}
+
 export const Ble = {
   isSupported(): boolean {
-    if (Platform.OS !== 'android') {
+    if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
       return false;
     }
     try {
@@ -108,13 +153,20 @@ export const Ble = {
     }
   },
 
-  /** Opens the Android system dialog requesting the user to enable Bluetooth. */
+  /**
+   * On Android, opens the system dialog requesting the user to enable Bluetooth.
+   * On iOS, Apple does not allow apps to toggle Bluetooth programmatically, so
+   * this returns the current `Ble.isEnabled()` state without throwing.
+   */
   async requestEnable(): Promise<boolean> {
-    return Bluetooth.requestEnable();
+    if (Platform.OS === 'android') {
+      return Bluetooth.requestEnable();
+    }
+    return Ble.isEnabled();
   },
 
   hasPermissions(): boolean {
-    if (Platform.OS !== 'android') {
+    if (Platform.OS !== 'android' && Platform.OS !== 'ios') {
       return false;
     }
     try {
@@ -134,9 +186,19 @@ export const Ble = {
 
   async startScan(options?: BleScanOptions): Promise<void> {
     try {
+      const timeoutMs = assertIntInRange(
+        options?.timeoutMs ?? DEFAULT_SCAN.timeoutMs,
+        0,
+        MAX_SCAN_TIMEOUT_MS,
+        'timeoutMs'
+      );
+      const rawUuids = options?.serviceUuids ?? DEFAULT_SCAN.serviceUuids;
+      const serviceUuids = rawUuids
+        .map((u) => assertOptionalBleUuid(u, 'serviceUuids'))
+        .filter((u) => u.length > 0);
       await getNative().startScan({
-        timeoutMs: options?.timeoutMs ?? DEFAULT_SCAN.timeoutMs,
-        serviceUuids: options?.serviceUuids ?? DEFAULT_SCAN.serviceUuids,
+        timeoutMs,
+        serviceUuids,
       });
     } catch (err) {
       throw toEscposError(err);
@@ -156,16 +218,34 @@ export const Ble = {
     options?: BleConnectOptions
   ): Promise<BleDevice> {
     try {
-      return await getNative().connect(address, {
-        timeoutMs: options?.timeoutMs ?? DEFAULT_CONNECT.timeoutMs,
-        serviceUuid: options?.serviceUuid ?? DEFAULT_CONNECT.serviceUuid,
-        writeCharacteristicUuid:
-          options?.writeCharacteristicUuid ??
+      const normalizedAddress = assertValidAddress(address);
+      const timeoutMs = assertIntInRange(
+        options?.timeoutMs ?? DEFAULT_CONNECT.timeoutMs,
+        0,
+        MAX_CONNECT_TIMEOUT_MS,
+        'timeoutMs'
+      );
+      const serviceUuid = assertOptionalBleUuid(
+        options?.serviceUuid ?? DEFAULT_CONNECT.serviceUuid,
+        'serviceUuid'
+      );
+      const writeCharacteristicUuid = assertOptionalBleUuid(
+        options?.writeCharacteristicUuid ??
           DEFAULT_CONNECT.writeCharacteristicUuid,
-        notifyCharacteristicUuid:
-          options?.notifyCharacteristicUuid ??
+        'writeCharacteristicUuid'
+      );
+      const notifyCharacteristicUuid = assertOptionalBleUuid(
+        options?.notifyCharacteristicUuid ??
           DEFAULT_CONNECT.notifyCharacteristicUuid,
-        mtu: options?.mtu ?? DEFAULT_CONNECT.mtu,
+        'notifyCharacteristicUuid'
+      );
+      const mtu = assertValidMtu(options?.mtu ?? DEFAULT_CONNECT.mtu);
+      return await getNative().connect(normalizedAddress, {
+        timeoutMs,
+        serviceUuid,
+        writeCharacteristicUuid,
+        notifyCharacteristicUuid,
+        mtu,
         autoRetry: options?.autoRetry ?? DEFAULT_CONNECT.autoRetry,
       });
     } catch (err) {
@@ -200,9 +280,21 @@ export const Ble = {
 
   async write(data: Uint8Array, options?: WriteOptions): Promise<number> {
     try {
+      const chunkSize = assertIntInRange(
+        options?.chunkSize ?? DEFAULT_WRITE.chunkSize,
+        0,
+        MAX_CHUNK_SIZE,
+        'chunkSize'
+      );
+      const delayMs = assertIntInRange(
+        options?.delayMs ?? DEFAULT_WRITE.delayMs,
+        0,
+        MAX_DELAY_MS,
+        'delayMs'
+      );
       return await getNative().write(toArrayBuffer(data), {
-        chunkSize: options?.chunkSize ?? DEFAULT_WRITE.chunkSize,
-        delayMs: options?.delayMs ?? DEFAULT_WRITE.delayMs,
+        chunkSize,
+        delayMs,
       });
     } catch (err) {
       throw toEscposError(err, 'WRITE_FAILED');
@@ -211,7 +303,13 @@ export const Ble = {
 
   async read(timeoutMs = 1000): Promise<Uint8Array> {
     try {
-      const buffer = await getNative().read(timeoutMs);
+      const timeout = assertIntInRange(
+        timeoutMs,
+        0,
+        MAX_READ_TIMEOUT_MS,
+        'timeoutMs'
+      );
+      const buffer = await getNative().read(timeout);
       return new Uint8Array(buffer);
     } catch (err) {
       throw toEscposError(err, 'DISCONNECTED');
@@ -219,17 +317,48 @@ export const Ble = {
   },
 
   /**
-   * Connects to `address` over BLE GATT and returns a `PrinterTransport`.
+   * Connects to `address` over BLE GATT and returns a lifecycle-guarded `PrinterTransport`.
    */
   async transport(
     address: string,
     options?: BleConnectOptions
   ): Promise<PrinterTransport> {
-    await Ble.connect(address, options);
+    const device = await Ble.connect(address, options);
+    let closed = false;
+
+    const unsub = Ble.on('disconnected', ({ address: discAddr }) => {
+      if (discAddr.toLowerCase() === device.address.toLowerCase()) {
+        closed = true;
+        unsub();
+      }
+    });
+
+    const assertOpen = () => {
+      if (closed) {
+        throw new EscposError(
+          'DISCONNECTED',
+          `BLE transport for ${device.address} is closed`
+        );
+      }
+    };
+
     return {
-      write: (data, writeOptions) => Ble.write(data, writeOptions),
-      disconnect: () => Ble.disconnect(),
-      read: (timeoutMs) => Ble.read(timeoutMs),
+      write: async (data, writeOptions) => {
+        assertOpen();
+        return Ble.write(data, writeOptions);
+      },
+      read: async (timeoutMs) => {
+        assertOpen();
+        return Ble.read(timeoutMs);
+      },
+      disconnect: async () => {
+        if (closed) {
+          return;
+        }
+        closed = true;
+        unsub();
+        await Ble.disconnect();
+      },
     };
   },
 
@@ -267,9 +396,10 @@ export const Ble = {
           })
         );
       case 'bluetoothStateChanged':
-        return Bluetooth.on(
-          'bluetoothStateChanged',
-          listener as (p: BleEventMap['bluetoothStateChanged']) => void
+        return native.onBluetoothStateChanged((enabled) =>
+          (listener as (p: BleEventMap['bluetoothStateChanged']) => void)({
+            enabled,
+          })
         );
       default:
         throw new EscposError(

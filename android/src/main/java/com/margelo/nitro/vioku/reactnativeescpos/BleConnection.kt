@@ -51,25 +51,33 @@ internal class BleConnection(
     private const val READ_QUEUE_CAPACITY = 256
 
     private val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
-    private val GENERIC_ACCESS_UUID: UUID = UUID.fromString("00001800-0000-1000-8000-00805F9B34FB")
-    private val GENERIC_ATTR_UUID: UUID = UUID.fromString("00001801-0000-1000-8000-00805F9B34FB")
+    private val EXCLUDED_SYSTEM_SERVICES: Set<UUID> = setOf(
+      UUID.fromString("00001800-0000-1000-8000-00805F9B34FB"), // Generic Access
+      UUID.fromString("00001801-0000-1000-8000-00805F9B34FB"), // Generic Attribute
+      UUID.fromString("0000180A-0000-1000-8000-00805F9B34FB"), // Device Information
+      UUID.fromString("0000180F-0000-1000-8000-00805F9B34FB"), // Battery Service
+    )
 
-    /** Well-known thermal printer BLE service UUIDs in preference order. */
+    /** Well-known thermal printer BLE service UUIDs in preference order (matching iOS). */
     private val KNOWN_SERVICE_UUIDS: List<UUID> = listOf(
       UUID.fromString("000018F0-0000-1000-8000-00805F9B34FB"),
       UUID.fromString("0000FFF0-0000-1000-8000-00805F9B34FB"),
       UUID.fromString("49535343-FE7D-4AE5-8FA9-9FAFD205E455"),
       UUID.fromString("E7810A71-73AE-499D-8C15-FAA9AEF0C3F2"),
       UUID.fromString("0000AE30-0000-1000-8000-00805F9B34FB"),
+      UUID.fromString("0000FFE0-0000-1000-8000-00805F9B34FB"),
+      UUID.fromString("6E400001-B5A3-F393-E0A9-E50E24DCCA9E"),
     )
 
-    /** Well-known thermal printer BLE write characteristic UUIDs in preference order. */
+    /** Well-known thermal printer BLE write characteristic UUIDs in preference order (matching iOS). */
     private val KNOWN_WRITE_CHAR_UUIDS: List<UUID> = listOf(
       UUID.fromString("00002AF1-0000-1000-8000-00805F9B34FB"),
       UUID.fromString("0000FFF2-0000-1000-8000-00805F9B34FB"),
       UUID.fromString("49535343-8841-43F4-A8D4-ECBE34729BB3"),
       UUID.fromString("BEF8D6C9-9C21-4C9E-B632-BD58C1009F9F"),
       UUID.fromString("0000AE01-0000-1000-8000-00805F9B34FB"),
+      UUID.fromString("0000FFE1-0000-1000-8000-00805F9B34FB"),
+      UUID.fromString("6E400002-B5A3-F393-E0A9-E50E24DCCA9E"),
     )
   }
 
@@ -433,10 +441,10 @@ internal class BleConnection(
       }
     }
 
-    // 2. Fallback: first writable characteristic outside Generic Access / Generic Attribute.
+    // 2. Fallback: first writable characteristic outside standard system services.
     var fallbackWithResponse: BluetoothGattCharacteristic? = null
     for (svc in services) {
-      if (svc.uuid == GENERIC_ACCESS_UUID || svc.uuid == GENERIC_ATTR_UUID) {
+      if (svc.uuid in EXCLUDED_SYSTEM_SERVICES) {
         continue
       }
       for (ch in svc.characteristics) {

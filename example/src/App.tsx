@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import {
+  Ble,
   Escpos,
   EscposError,
   type BleDevice,
@@ -22,6 +23,7 @@ import {
 import {
   useBlePrinter,
   useBleScan,
+  useBleState,
   useBluetoothScan,
   useBluetoothState,
   usePrinter,
@@ -61,6 +63,7 @@ export default function App() {
   const [tcpHost, setTcpHost] = useState<string>('192.168.1.100');
   const [tcpPort, setTcpPort] = useState<string>('9100');
   const bt = useBluetoothState();
+  const bleState = useBleState();
   const sppScan = useBluetoothScan();
   const sppPrinter = usePrinter();
   const bleScan = useBleScan();
@@ -70,6 +73,7 @@ export default function App() {
   const usbDevices = useUsbDevices();
   const usbPrinter = useUsbPrinter();
   const [statusMessage, setStatusMessage] = useState<string>('');
+  const radioState = mode === 'ble' || Platform.OS === 'ios' ? bleState : bt;
 
   const activePrinter =
     mode === 'ble'
@@ -114,6 +118,26 @@ export default function App() {
         });
         return;
       }
+      if (mode === 'ble') {
+        const bleGranted = await Ble.requestPermissions();
+        if (!bleGranted) {
+          Alert.alert(
+            'Permission',
+            'Bluetooth permission is required to scan BLE printers.'
+          );
+          return;
+        }
+        const bleEnabled = await Ble.isEnabled();
+        if (!bleEnabled) {
+          const enabled = await Ble.requestEnable();
+          if (!enabled) {
+            Alert.alert('Bluetooth Off', 'Please turn on Bluetooth first.');
+            return;
+          }
+        }
+        await bleScan.startScan({ timeoutMs: 10_000 });
+        return;
+      }
       const granted = await bt.requestPermissions();
       if (!granted) {
         Alert.alert('Permission', 'Bluetooth permission is required.');
@@ -125,12 +149,8 @@ export default function App() {
           return;
         }
       }
-      if (mode === 'ble') {
-        await bleScan.startScan({ timeoutMs: 10_000 });
-      } else {
-        await sppScan.refreshPaired();
-        await sppScan.startScan();
-      }
+      await sppScan.refreshPaired();
+      await sppScan.startScan();
     } catch (err) {
       Alert.alert('Scan Error', formatError(err));
     }
@@ -342,17 +362,23 @@ export default function App() {
             <View
               style={[
                 styles.badge,
-                bt.enabled ? styles.badgeOk : styles.badgeWarn,
+                radioState.enabled ? styles.badgeOk : styles.badgeWarn,
               ]}
             >
               <Text
                 style={[
                   styles.badgeText,
-                  bt.enabled ? styles.badgeTextOk : styles.badgeTextWarn,
+                  radioState.enabled
+                    ? styles.badgeTextOk
+                    : styles.badgeTextWarn,
                 ]}
               >
-                Bluetooth:{' '}
-                {bt.supported ? (bt.enabled ? 'ON' : 'OFF') : 'Unsupported'}
+                {mode === 'ble' || Platform.OS === 'ios' ? 'BLE' : 'Bluetooth'}:{' '}
+                {radioState.supported
+                  ? radioState.enabled
+                    ? 'ON'
+                    : 'OFF'
+                  : 'Unsupported'}
               </Text>
             </View>
             <View
@@ -558,6 +584,11 @@ export default function App() {
             ) : mode === 'ble' ? (
               <>
                 <Text style={styles.sectionTitle}>Discovered BLE Devices</Text>
+                {bleScan.error ? (
+                  <Text style={styles.status}>
+                    Scan warning: {formatError(bleScan.error)}
+                  </Text>
+                ) : null}
                 {bleScan.devices.length === 0 ? (
                   <Text style={styles.emptyText}>
                     Tap &ldquo;Scan BLE Printers&rdquo; to find nearby BLE

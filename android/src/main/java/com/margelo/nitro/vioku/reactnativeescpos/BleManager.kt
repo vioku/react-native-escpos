@@ -8,9 +8,13 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.ParcelUuid
+import androidx.core.content.ContextCompat
 import com.facebook.proguard.annotations.DoNotStrip
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.ReactApplicationContext
@@ -34,9 +38,25 @@ class BleManager : HybridBleManagerSpec() {
   private val connectedListeners = CopyOnWriteArrayList<(NativeBleDevice) -> Unit>()
   private val disconnectedListeners = CopyOnWriteArrayList<(String) -> Unit>()
   private val connectionFailedListeners = CopyOnWriteArrayList<(String, String) -> Unit>()
+  private val stateChangedListeners = CopyOnWriteArrayList<(Boolean) -> Unit>()
 
+  private val receiverRegistered = AtomicBoolean(false)
   private val lifecycleRegistered = AtomicBoolean(false)
   private val scanning = AtomicBoolean(false)
+
+  private val stateReceiver = object : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+      if (intent.action == BluetoothAdapter.ACTION_STATE_CHANGED) {
+        val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+        if (state == BluetoothAdapter.STATE_ON) {
+          stateChangedListeners.forEach { it(true) }
+        } else if (state == BluetoothAdapter.STATE_OFF) {
+          stopScanInternal(notifyListeners = true)
+          stateChangedListeners.forEach { it(false) }
+        }
+      }
+    }
+  }
 
   private val scanTimer = Executors.newSingleThreadScheduledExecutor { runnable ->
     Thread(runnable, "escpos-ble-scan-timer").apply { isDaemon = true }
@@ -117,6 +137,15 @@ class BleManager : HybridBleManagerSpec() {
   }
 
   private fun ensureRegistered(context: ReactApplicationContext) {
+    if (receiverRegistered.compareAndSet(false, true)) {
+      val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
+      ContextCompat.registerReceiver(
+        context,
+        stateReceiver,
+        filter,
+        ContextCompat.RECEIVER_EXPORTED
+      )
+    }
     if (lifecycleRegistered.compareAndSet(false, true)) {
       context.addLifecycleEventListener(lifecycleListener)
     }
@@ -169,6 +198,12 @@ class BleManager : HybridBleManagerSpec() {
   private fun cleanup() {
     stopScanInternal(notifyListeners = false)
     val ctx = NitroModules.applicationContext
+    if (ctx != null && receiverRegistered.compareAndSet(true, false)) {
+      try {
+        ctx.unregisterReceiver(stateReceiver)
+      } catch (_: IllegalArgumentException) {
+      }
+    }
     if (ctx != null && lifecycleRegistered.compareAndSet(true, false)) {
       try {
         ctx.removeLifecycleEventListener(lifecycleListener)
@@ -177,6 +212,13 @@ class BleManager : HybridBleManagerSpec() {
     }
     scanTimer.shutdownNow()
     connection.shutdown()
+    deviceFoundListeners.clear()
+    scanFinishedListeners.clear()
+    scanFailedListeners.clear()
+    connectedListeners.clear()
+    disconnectedListeners.clear()
+    connectionFailedListeners.clear()
+    stateChangedListeners.clear()
   }
 
   @SuppressLint("MissingPermission")
@@ -436,5 +478,11 @@ class BleManager : HybridBleManagerSpec() {
     NitroModules.applicationContext?.let { ensureRegistered(it) }
     connectionFailedListeners.add(callback)
     return { connectionFailedListeners.remove(callback) }
+  }
+
+  override fun onBluetoothStateChanged(callback: (enabled: Boolean) -> Unit): () -> Unit {
+    NitroModules.applicationContext?.let { ensureRegistered(it) }
+    stateChangedListeners.add(callback)
+    return { stateChangedListeners.remove(callback) }
   }
 }
