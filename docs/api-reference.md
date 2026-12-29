@@ -185,7 +185,7 @@ const receipt = await Escpos.receipt({ paper: 58 })
 | --- | --- |
 | `isSupported` | `() => boolean` |
 | `isEnabled` | `() => Promise<boolean>` |
-| `requestEnable` | `() => Promise<boolean>` *(delegates to shared Android Bluetooth adapter)* |
+| `requestEnable` | `() => Promise<boolean>` *(Android opens system enable prompt; iOS returns current adapter state)* |
 | `hasPermissions` | `() => boolean` |
 | `requestPermissions` | `() => Promise<boolean>` |
 | `startScan` | `(options?: BleScanOptions) => Promise<void>` |
@@ -204,8 +204,8 @@ const receipt = await Escpos.receipt({ paper: 58 })
 | Property | Type | Description |
 | --- | --- | --- |
 | `name` | `string` | Advertised BLE device name (may be empty) |
-| `address` | `string` | Bluetooth MAC address (`XX:XX:XX:XX:XX:XX`) |
-| `rssi` | `number` | Signal strength in dBm during scan (`0` when queried outside scan) |
+| `address` | `string` | Bluetooth MAC address on Android (`XX:XX:XX:XX:XX:XX`) or CoreBluetooth peripheral UUID on iOS |
+| `rssi` | `number` | Signal strength in dBm during scan (`0` when unavailable or queried outside scan) |
 | `connected` | `boolean` | Whether this device is currently connected via BLE GATT |
 
 ### `BleEventMap`
@@ -216,7 +216,7 @@ const receipt = await Escpos.receipt({ paper: 58 })
 - `connected`: `BleDevice`
 - `disconnected`: `{ address: string }`
 - `connectionFailed`: `{ address: string; reason: string }`
-- `bluetoothStateChanged`: `{ enabled: boolean }` *(delegates to shared Android Bluetooth adapter)*
+- `bluetoothStateChanged`: `{ enabled: boolean }` *(native Android & iOS BLE adapter state)*
 
 ---
 
@@ -353,11 +353,12 @@ Pre-decoded, 1-bit monochrome bitmap returned by `Escpos.prepareImage()` and `Es
 
 | Hook | Return Properties & Methods |
 | --- | --- |
-| `useBluetoothState()` | `{ supported: boolean; enabled: boolean; loading: boolean; refresh(): Promise<void>; requestEnable(): Promise<boolean>; requestPermissions(): Promise<boolean> }` (`BluetoothStateResult`) |
-| `useBluetoothScan()` | `{ devices: PrinterDevice[]; pairedDevices: PrinterDevice[]; scanning: boolean; error: EscposError \| null; startScan(): Promise<void>; stopScan(): Promise<void>; refreshPaired(): Promise<void> }` (`BluetoothScanResult`) |
-| `usePrinter()` | `{ device: PrinterDevice \| null; connected: boolean; connecting: boolean; printing: boolean; error: EscposError \| null; connect(address, options?): Promise<void>; disconnect(): Promise<void>; print(data, options?): Promise<number> }` (`PrinterHookResult`) |
+| `useBleState()` | `{ supported: boolean; enabled: boolean; loading: boolean; refresh(): Promise<void>; requestEnable(): Promise<boolean>; requestPermissions(): Promise<boolean> }` (`BluetoothStateResult`, cross-platform Android & iOS) |
 | `useBleScan()` | `{ devices: BleDevice[]; scanning: boolean; error: EscposError \| null; startScan(options?): Promise<void>; stopScan(): Promise<void> }` (`BleScanResult`) |
 | `useBlePrinter()` | `{ device: BleDevice \| null; connected: boolean; connecting: boolean; printing: boolean; error: EscposError \| null; connect(address, options?): Promise<void>; disconnect(): Promise<void>; print(data, options?): Promise<number> }` (`BlePrinterHookResult`) |
+| `useBluetoothState()` | `{ supported: boolean; enabled: boolean; loading: boolean; refresh(): Promise<void>; requestEnable(): Promise<boolean>; requestPermissions(): Promise<boolean> }` (`BluetoothStateResult`, Android SPP) |
+| `useBluetoothScan()` | `{ devices: PrinterDevice[]; pairedDevices: PrinterDevice[]; scanning: boolean; error: EscposError \| null; startScan(): Promise<void>; stopScan(): Promise<void>; refreshPaired(): Promise<void> }` (`BluetoothScanResult`) |
+| `usePrinter()` | `{ device: PrinterDevice \| null; connected: boolean; connecting: boolean; printing: boolean; error: EscposError \| null; connect(address, options?): Promise<void>; disconnect(): Promise<void>; print(data, options?): Promise<number> }` (`PrinterHookResult`) |
 | `useTcpScan()` | `{ devices: TcpDevice[]; scanning: boolean; error: EscposError \| null; startScan(options?): Promise<void>; stopScan(): Promise<void> }` (`TcpScanResult`) |
 | `useTcpPrinter()` | `{ device: TcpDevice \| null; connected: boolean; connecting: boolean; printing: boolean; error: EscposError \| null; connect(host, options?): Promise<void>; disconnect(): Promise<void>; print(data, options?): Promise<number>; send(host, data, options?): Promise<number>; ping(host, options?): Promise<boolean> }` (`TcpPrinterHookResult`) |
 | `useUsbDevices(options?)` | `{ supported: boolean; devices: UsbDevice[]; loading: boolean; error: EscposError \| null; refresh(): Promise<void> }` (`UsbDevicesResult`) |
@@ -519,36 +520,36 @@ Pre-decoded, 1-bit monochrome bitmap returned by `Escpos.prepareImage()` and `Es
 
 | Interface | Option | Allowed Values | Default |
 | --- | --- | --- | --- |
-| `ConnectOptions` | `timeoutMs` | `number >= 0` (ms, `0` uses default) | `10_000` |
+| `ConnectOptions` | `timeoutMs` | `integer 0–600_000` (ms, `0` uses default) | `10_000` |
 | `ConnectOptions` | `insecure` | `boolean` | `false` |
 | `ConnectOptions` | `autoRetry` | `boolean` | `true` (fallback secure ↔ insecure on failure; stops immediately on timeout) |
-| `BleScanOptions` | `timeoutMs` | `number >= 0` (ms, `0` = until `stopScan()`) | `10_000` |
+| `BleScanOptions` | `timeoutMs` | `integer 0–300_000` (ms, `0` = until `stopScan()`) | `10_000` |
 | `BleScanOptions` | `serviceUuids` | `string[]` (UUID strings) | `[]` (scan all nearby BLE devices) |
-| `BleConnectOptions` | `timeoutMs` | `number >= 0` (ms, `0` uses default) | `10_000` |
+| `BleConnectOptions` | `timeoutMs` | `integer 0–120_000` (ms, `0` uses default) | `10_000` |
 | `BleConnectOptions` | `serviceUuid` | `string` (UUID) | auto-discover |
 | `BleConnectOptions` | `writeCharacteristicUuid` | `string` (UUID) | auto-discover |
 | `BleConnectOptions` | `notifyCharacteristicUuid` | `string` (UUID) | auto-discover |
-| `BleConnectOptions` | `mtu` | `number >= 0` (`0` skips negotiation, clamped `23–517`) | `512` |
-| `BleConnectOptions` | `autoRetry` | `boolean` | `true` (retries once on Android GATT status 133) |
+| `BleConnectOptions` | `mtu` | `integer: 0 or 23–517` (`0` = auto OS MTU) | `512` |
+| `BleConnectOptions` | `autoRetry` | `boolean` | `true` (retries once on Android GATT 133 or transient iOS connect error) |
 | `TcpConnectOptions` | `port` | `integer 1–65535` | `9100` |
-| `TcpConnectOptions` | `timeoutMs` | `number >= 0` (ms, `0` uses default) | `5_000` (covers DNS + TCP connect) |
+| `TcpConnectOptions` | `timeoutMs` | `integer 0–600_000` (ms, `0` uses default) | `5_000` (covers DNS + TCP connect) |
 | `TcpConnectOptions` | `keepAlive` | `boolean` | `true` |
 | `TcpConnectOptions` | `noDelay` | `boolean` | `true` (`TCP_NODELAY`) |
 | `TcpScanOptions` | `port` | `integer 1–65535` | `9100` (ignored when `ports` is non-empty) |
 | `TcpScanOptions` | `ports` | `number[]` (each `1–65535`) | `[9100]` |
-| `TcpScanOptions` | `timeoutMs` | `number >= 0` (ms, `0` uses native default) | `max(5_000, ports.length * 3_500)` |
-| `TcpScanOptions` | `probeTimeoutMs` | `number >= 0` (ms, `0` uses default) | `300` |
+| `TcpScanOptions` | `timeoutMs` | `integer 0–300_000` (ms, `0` uses native default) | `max(5_000, ports.length * 3_500)` |
+| `TcpScanOptions` | `probeTimeoutMs` | `integer 0–30_000` (ms, `0` uses default) | `300` |
 | `TcpScanOptions` | `useMdns` | `boolean` | `true` (`_pdl-datastream._tcp.`) |
 | `TcpScanOptions` | `useSubnetScan` | `boolean` | `true` (IPv4 `/24` LAN probe) |
 | `TcpScanOptions` | `subnetPrefix` | `string` (e.g. `'192.168.1'`) | auto-detect active Wi-Fi/Ethernet `/24` |
 | `UsbListOptions` | `onlyPrinters` | `boolean` | `true` (Printer Class `0x07` + non-excluded bulk OUT) |
 | `UsbConnectOptions` | `autoRequestPermission` | `boolean` | `true` |
-| `UsbConnectOptions` | `permissionTimeoutMs` | `number >= 0` (ms, `0` uses default) | `30_000` |
-| `UsbConnectOptions` | `timeoutMs` | `number >= 0` (ms, `0` uses default) | `5_000` (per-chunk `bulkTransfer` timeout) |
+| `UsbConnectOptions` | `permissionTimeoutMs` | `integer 0–600_000` (ms, `0` uses default) | `30_000` |
+| `UsbConnectOptions` | `timeoutMs` | `integer 0–600_000` (ms, `0` uses default) | `5_000` (per-chunk `bulkTransfer` timeout) |
 | `UsbConnectOptions` | `interfaceIndex` | `integer >= -1` | `-1` (auto-discover Printer Class → bulk OUT) |
 | `UsbConnectOptions` | `forceClaim` | `boolean` | `true` |
-| `WriteOptions` | `chunkSize` | `number >= 0` (bytes) | `512` (SPP) / `0` auto `mtu - 3` (BLE) / `4096` (TCP, `0` = full) / `4096` (USB, `0` = 16 KB cap) |
-| `WriteOptions` | `delayMs` | `number >= 0` (ms) | `0` |
+| `WriteOptions` | `chunkSize` | `integer 0–65_536` (BLE) / `0–16_777_216` (SPP, TCP, USB) | `512` (SPP) / `0` auto `mtu - 3` (BLE) / `4096` (TCP, `0` = full) / `4096` (USB, `0` = 16 KB cap) |
+| `WriteOptions` | `delayMs` | `integer 0–60_000` (ms) | `0` |
 
 ### `LabelSpec` (TSC)
 
@@ -570,7 +571,7 @@ Pre-decoded, 1-bit monochrome bitmap returned by `Escpos.prepareImage()` and `Es
 
 ## `EscposError` & `EscposErrorCode`
 
-Every native Rust, C++, and Kotlin failure is normalized into an `EscposError` with a stable `code`:
+Every native Rust, C++, Kotlin, and Swift failure is normalized into an `EscposError` with a stable `code`:
 
 ```ts
 import { EscposError } from '@vioku/react-native-escpos';
@@ -599,11 +600,11 @@ try {
 
 | Code | Meaning |
 | --- | --- |
-| `UNSUPPORTED_PLATFORM` | Called on a non-Android platform |
-| `BLUETOOTH_UNSUPPORTED` | Device has no Bluetooth adapter or lacks Bluetooth LE hardware support |
+| `UNSUPPORTED_PLATFORM` | Called on an unsupported platform (e.g. Classic `Bluetooth` or `Usb` on iOS, or any native API on Web) |
+| `BLUETOOTH_UNSUPPORTED` | Device has no Bluetooth adapter or lacks Bluetooth LE hardware support (including iOS Simulator for BLE) |
 | `BLUETOOTH_DISABLED` | Bluetooth is turned off |
-| `PERMISSION_DENIED` | Required Android Bluetooth/Location, Internet, or USB device permission not granted |
-| `DEVICE_NOT_FOUND` | Target Bluetooth or USB device not found (or detached) |
+| `PERMISSION_DENIED` | Required Android Bluetooth/Location/USB permission or iOS Bluetooth (`NSBluetoothAlwaysUsageDescription`) / Local Network (`NSLocalNetworkUsageDescription`, `NSBonjourServices`) permission not granted |
+| `DEVICE_NOT_FOUND` | Target Bluetooth/BLE peripheral or USB device not found (or detached) |
 | `CONNECTION_TIMEOUT` | Transport connect (SPP socket, BLE GATT connect/discovery, or TCP DNS/connect) exceeded `timeoutMs` |
 | `CONNECTION_FAILED` | Transport connection (SPP, BLE GATT, TCP socket, or USB interface claim) failed |
 | `DISCONNECTED` | Printer is not connected, connection was lost, stale transport was closed, or manager shut down |

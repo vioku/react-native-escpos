@@ -14,11 +14,11 @@ This project is a Yarn workspace monorepo combining **Rust**, **Shared C++ Nitro
 - `rust/crates/escpos-ffi/` — Thin C ABI bridge built as `cdylib` (`libescpos_ffi.so`, 16KB page-aligned for Android 15+) and `staticlib` (`EscposFfi.xcframework` for iOS 15.1+).
 - `cpp/` — Shared cross-platform C++ Nitro HybridObjects (`HybridEscposEncoder`, `HybridTscEncoder`) compiled by both Android CMake and iOS CocoaPods.
 - `android/` — Android Kotlin (`BluetoothManager`, `BleManager`, `TcpManager`, `UsbManager`, `TextRenderer`) and prebuilt 4-ABI `.so` binaries in `android/src/main/jniLibs/`.
-- `ios/` & `ViokuReactNativeEscpos.podspec` — iOS Swift (`TextRenderer` via CoreText/CoreGraphics), `PrivacyInfo.xcprivacy`, native XCTests (`ios/Tests/`), and prebuilt `ios/Frameworks/EscposFfi.xcframework`.
+- `ios/` & `ViokuReactNativeEscpos.podspec` — iOS Swift (`TextRenderer` via CoreText/CoreGraphics, `TcpManager` via `Network.framework` + `dnssd`, `BleManager` via `CoreBluetooth`), `PrivacyInfo.xcprivacy`, native XCTests (`ios/Tests/`), and prebuilt `ios/Frameworks/EscposFfi.xcframework`.
 - `src/` — Public TypeScript API (`Escpos`, `ReceiptBuilder`, `Tsc`, `Bluetooth`, `Ble`, `Tcp`, `Usb`, `PrinterTransport`, and `@vioku/react-native-escpos/react`).
-- `example/` — React Native example app with a no-transport **Engine QA Lab** (iOS & Android) plus live printer transport demos (Android).
+- `example/` — React Native example app with a no-transport **Engine QA Lab**, cross-platform **Wi-Fi / TCP** & **BLE** demos (iOS & Android), plus Android **SPP** and **USB** demos.
 
-> Note: The encoding engine (`Escpos`, `ReceiptBuilder`, `Tsc`, image dithering, and `TextRenderer`) supports **Android (API 24+)** and **iOS (15.1+)**. Built-in printer transports currently target Android; iOS BLE and Wi-Fi/TCP transports are planned next.
+> Note: The encoding engine (`Escpos`, `ReceiptBuilder`, `Tsc`, image dithering, `TextRenderer`), **BLE (GATT)**, and **Wi-Fi / LAN (TCP/IP)** support both **Android (API 24+)** and **iOS (15.1+)**. Bluetooth Classic (SPP) and USB Host/OTG are Android-only.
 
 ---
 
@@ -96,7 +96,7 @@ yarn build:rust:ios
   cd example && bundle install && cd ios && bundle exec pod install
   cd ../.. && yarn example ios
   ```
-- Run the native iOS XCTest suite (`CoreTextRasterizerTests` + `EscposFfiRuntimeTests`) on Simulator:
+- Run the native iOS XCTest suite (`CoreTextRasterizerTests`, `EscposFfiRuntimeTests`, `TcpManagerTests`, `BleManagerTests`) on Simulator:
   ```sh
   xcodebuild test \
     -workspace example/ios/ViokuReactNativeEscposExample.xcworkspace \

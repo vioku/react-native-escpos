@@ -8,12 +8,12 @@ Complete documentation for `@vioku/react-native-escpos`, organized from initial 
 
 ## Getting Started
 
-- **[Getting Started](./getting-started.md)** — Requirements, installation (`npm`, `Yarn`, `Bun`), React Native CLI setup, Expo Development Build setup, Android API 24–36 permission flow, and your first receipt.
+- **[Getting Started](./getting-started.md)** — Requirements, installation (`npm`, `Yarn`, `Bun`), React Native CLI & Expo Development Build setup, Android API 24–36 & iOS `Info.plist` permissions, and your first receipt.
 
 ## Core Concepts
 
-- **[Bluetooth & Transports](./bluetooth-and-transport.md)** — Bluetooth Classic (SPP), BLE (GATT), Wi-Fi / LAN (TCP/IP), and USB / OTG connection lifecycle, LAN mDNS + multi-port discovery, one-shot `Tcp.send()`, USB hot-plug, MTU/chunked writes, events, two-way `read()`, and custom `PrinterTransport` adapters.
-- **[React Hooks](./react-hooks.md)** — Using `@vioku/react-native-escpos/react` (`useBluetoothState`, `useBluetoothScan`, `usePrinter`, `useBleScan`, `useBlePrinter`, `useTcpScan`, `useTcpPrinter`, `useUsbDevices`, `useUsbPrinter`) with automatic listener cleanup.
+- **[Bluetooth & Transports](./bluetooth-and-transport.md)** — BLE (GATT) and Wi-Fi / LAN (TCP/IP) on Android & iOS, plus Android Bluetooth Classic (SPP) and USB / OTG connection lifecycle, LAN mDNS + multi-port discovery, one-shot `Tcp.send()`, USB hot-plug, MTU/chunked writes, events, two-way `read()`, and custom `PrinterTransport` adapters.
+- **[React Hooks](./react-hooks.md)** — Using `@vioku/react-native-escpos/react` (`useBleState`, `useBleScan`, `useBlePrinter`, `useTcpScan`, `useTcpPrinter`, `useBluetoothState`, `useBluetoothScan`, `usePrinter`, `useUsbDevices`, `useUsbPrinter`) with automatic listener cleanup.
 
 ## Printing Guides
 
@@ -44,9 +44,9 @@ Your React Native App (TypeScript)
  │    ├── TscEncoder    (Shared C++) ──► Rust libescpos_ffi.so (Android) / EscposFfi.xcframework (iOS)
  │    └── TextRenderer  (Kotlin/Swift)─► Android StaticLayout / iOS CoreText (Unicode/RTL/Color Emoji)
  └── Printer / PrinterTransport
+      ├── BleManager       (Kotlin/Swift)─► Android & iOS BLE GATT (CoreBluetooth + Android BLE)
+      ├── TcpManager       (Kotlin/Swift)─► Android & iOS Wi-Fi / LAN TCP/IP (Multi-Printer + mDNS/Subnet Scan)
       ├── BluetoothManager (Kotlin) ──► Android Bluetooth Classic SPP (API 24–36)
-      ├── BleManager       (Kotlin) ──► Android BLE GATT (API 24–36)
-      ├── TcpManager       (Kotlin) ──► Android Wi-Fi / LAN TCP/IP (Multi-Printer + mDNS/Subnet Scan)
       └── UsbManager       (Kotlin) ──► Android USB Host / OTG (Multi-Printer + Bulk Transfer)
 ```
 

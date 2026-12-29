@@ -4,7 +4,7 @@
 
 ---
 
-Common build, connection, and printing issues on Android thermal printers and how to resolve them.
+Common build, connection, and printing issues on Android & iOS thermal printers and how to resolve them.
 
 ## 1. Gradle Error: `Project with path ':react-native-nitro-modules' could not be found`
 
@@ -47,7 +47,7 @@ await printer.print(receipt, {
 
 **Cause:** Most thermal printers only ship with ASCII/Latin font ROMs (`cp437`/`cp1252`). Native text mode can only print characters stored in the printer's firmware.
 
-**Fix:** Use `mode: 'raster'` in `ReceiptBuilder` (or `Escpos.rasterText()`), which renders text using Android's native `StaticLayout` into a `GS v 0` bitmap that prints on any thermal printer:
+**Fix:** Use `mode: 'raster'` in `ReceiptBuilder` (or `Escpos.rasterText()`), which renders text using Android `StaticLayout` / iOS `CoreText` into a `GS v 0` bitmap that prints on any thermal printer:
 
 ```ts
 const receipt = await Escpos.receipt({ paper: 58 })
@@ -161,14 +161,25 @@ const printer = await createUsbPrinter(device.id, {
 
 ---
 
+## 12. iOS `PERMISSION_DENIED` on BLE or Wi-Fi / LAN (TCP)
+
+**Cause:**
+- **BLE:** Missing `NSBluetoothAlwaysUsageDescription` in `Info.plist` or the user tapped *Don't Allow* on the iOS Bluetooth prompt. (Note: iOS Simulator has no BLE radio and returns `BLUETOOTH_UNSUPPORTED`.)
+- **Wi-Fi / LAN:** Missing `NSLocalNetworkUsageDescription` or `NSBonjourServices` (`_pdl-datastream._tcp`) in `Info.plist`, or *Local Network* is disabled for the app in iOS Settings (code `-65570`).
+
+**Fix:**
+- Add the required keys to `Info.plist` / Expo `app.json` as shown in [Getting Started — iOS Permissions](./getting-started.md#ios-permissions-infoplist), rebuild the iOS app, and verify permissions under **Settings → Privacy & Security → Bluetooth / Local Network**.
+
+---
+
 ## FAQ
 
 - **Do app developers need Rust installed?**
-  No. Prebuilt `libescpos_ffi.so` binaries for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86` are bundled inside the npm package.
+  No. Prebuilt Android `libescpos_ffi.so` binaries (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) and iOS `EscposFfi.xcframework` (`arm64` device + `arm64`/`x86_64` simulator) are bundled inside the npm package.
 - **Why does `npmgraph` or my package manager mention `peerDependencies`?**
   `react`, `react-native`, and `react-native-nitro-modules` are intentionally declared as `peerDependencies` so your app provides a single shared native/JS instance without duplicate module conflicts.
 - **Why is there no `Bluetooth.disable()` method?**
-  Android 13 (API 33+) deprecated and restricted silent Bluetooth disabling by third-party apps.
+  Android 13 (API 33+) deprecated and restricted silent Bluetooth disabling by third-party apps, and iOS does not allow apps to toggle Bluetooth programmatically.
 
 ---
 

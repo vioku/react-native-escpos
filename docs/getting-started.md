@@ -7,9 +7,9 @@
 ## Requirements
 
 - **Platform:**
-  - **Android:** API 24 (Android 7.0) through API 36 (Android 16) — full encoding engine + all 4 built-in transports (SPP, BLE, TCP, USB).
-  - **iOS:** iOS 15.1+ — full encoding engine (`Escpos`, `ReceiptBuilder`, `Tsc`, `prepareImage`, `prepareText`, `rasterText`) via prebuilt `EscposFfi.xcframework` + Swift CoreText; built-in BLE & TCP transports are planned next.
-- **React Native:** New Architecture enabled, with `react-native-nitro-modules` (`^0.37.2`) installed as a direct dependency in your app.
+  - **Android:** API 24 (Android 7.0) through API 36 (Android 16) — full encoding engine + all 4 built-in transports (BLE, TCP, SPP, USB).
+  - **iOS:** iOS 15.1+ — full encoding engine (`Escpos`, `ReceiptBuilder`, `Tsc`, `prepareImage`, `prepareText`, `rasterText`) via prebuilt `EscposFfi.xcframework` + Swift CoreText, plus built-in **BLE (GATT)** (`CoreBluetooth`) and **Wi-Fi / LAN (TCP/IP)** (`Network.framework` + Bonjour mDNS) transports.
+- **React Native:** New Architecture enabled with `react-native-nitro-modules` (`^0.37.2`) installed as a direct dependency in your app (Nitro Modules minimum is React Native `0.75+`, Xcode 16.4+ / Swift 5.9+ on iOS, `compileSdk` 34+ / NDK 27+ on Android; CI-tested on React Native `0.89`).
 - **16KB Page Size Ready:** Prebuilt `libescpos_ffi.so` binaries for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86` are 16KB (`0x4000`) aligned for Google Play Android 15+ compliance.
 - **No Rust toolchain required** for app developers.
 
@@ -31,25 +31,30 @@ npm install @vioku/react-native-escpos react-native-nitro-modules
 bun add @vioku/react-native-escpos react-native-nitro-modules
 ```
 
-React Native autolinking automatically links both Android native modules and merges the required Bluetooth permissions from `AndroidManifest.xml`.
+React Native autolinking automatically links the native modules on both platforms (and merges Android Bluetooth permissions from `AndroidManifest.xml`).
 
-Rebuild your Android app:
+For **iOS**, install CocoaPods dependencies (autolinks `ViokuReactNativeEscpos`, `EscposFfi.xcframework`, and `PrivacyInfo.xcprivacy`):
 
 ```sh
-yarn android
-# or
-npm run android
-# or
-bun run android
+cd ios && pod install
+# or, if your project uses Bundler:
+cd ios && bundle exec pod install
 ```
 
-> [!NOTE]
-> **iOS:** Run `pod install` inside `ios/` (or `bundle exec pod install`) to autolink `ViokuReactNativeEscpos`, `EscposFfi.xcframework`, and `PrivacyInfo.xcprivacy`. All encoding APIs (`Escpos`, `ReceiptBuilder`, `Tsc`, `prepareImage`, `prepareText`, `rasterText`) work immediately on iOS 15.1+; built-in iOS BLE/TCP transports are coming in a subsequent release.
+Rebuild your app:
+
+```sh
+# Android
+yarn android
+
+# iOS (add Info.plist keys below first for BLE / Wi-Fi TCP)
+yarn ios
+```
 
 ### Expo
 
 > [!IMPORTANT]
-> **Expo Go is not supported** because this library includes custom native Nitro Modules and prebuilt Rust `.so` binaries. Use an **Expo Development Build** (`npx expo run:android` or EAS Build).
+> **Expo Go is not supported** because this library includes custom native Nitro Modules and prebuilt Rust binaries. Use an **Expo Development Build** (`npx expo run:android`, `npx expo run:ios`, or EAS Build).
 
 1. Install both packages:
 
@@ -57,19 +62,63 @@ bun run android
    npx expo install @vioku/react-native-escpos react-native-nitro-modules
    ```
 
-2. Generate the native Android project (if using Continuous Native Generation / Prebuild):
+2. For iOS BLE / Wi-Fi printing, add the `ios.infoPlist` keys in `app.json` (see [iOS Permissions (`Info.plist`)](#ios-permissions-infoplist) below), then run prebuild:
 
    ```sh
    npx expo prebuild
    ```
 
-3. Build and run your Android development build:
+3. Build and run your development build:
 
    ```sh
    npx expo run:android
+   # or
+   npx expo run:ios
    ```
 
 No extra Expo config plugin is required for Android — Bluetooth permissions are merged automatically via the library's `AndroidManifest.xml`.
+
+---
+
+## iOS Permissions (`Info.plist`)
+
+Declare the privacy keys below in your iOS app's `Info.plist` (or `expo.ios.infoPlist` in `app.json` for Expo) for the transports you use:
+
+| Key | Required For | Notes |
+| --- | --- | --- |
+| `NSBluetoothAlwaysUsageDescription` | **BLE (GATT)** | Required by iOS 13+. The library performs a pre-flight check and rejects with `PERMISSION_DENIED` instead of crashing if missing. |
+| `NSLocalNetworkUsageDescription` | **Wi-Fi / LAN (TCP/IP)** | Required by iOS 14+ to connect to LAN IPs (`192.168.x.x`), probe subnets, or browse Bonjour. |
+| `NSBonjourServices` | **LAN mDNS Discovery** | Must include `_pdl-datastream._tcp` so `Tcp.startScan({ useMdns: true })` can resolve friendly printer names. |
+| `UIBackgroundModes` *(optional)* | **Background BLE Printing** | Add `bluetooth-central` only if your app prints or keeps BLE sessions active while backgrounded; otherwise iOS suspends the app on background transition. |
+
+### `ios/<YourApp>/Info.plist`
+
+```xml
+<key>NSBluetoothAlwaysUsageDescription</key>
+<string>Used to discover and print to Bluetooth Low Energy (BLE) thermal printers.</string>
+<key>NSLocalNetworkUsageDescription</key>
+<string>Used to discover and print to Wi-Fi and LAN thermal printers on your local network.</string>
+<key>NSBonjourServices</key>
+<array>
+  <string>_pdl-datastream._tcp</string>
+</array>
+```
+
+### Expo `app.json`
+
+```json
+{
+  "expo": {
+    "ios": {
+      "infoPlist": {
+        "NSBluetoothAlwaysUsageDescription": "Used to discover and print to Bluetooth Low Energy (BLE) thermal printers.",
+        "NSLocalNetworkUsageDescription": "Used to discover and print to Wi-Fi and LAN thermal printers on your local network.",
+        "NSBonjourServices": ["_pdl-datastream._tcp"]
+      }
+    }
+  }
+}
+```
 
 ---
 

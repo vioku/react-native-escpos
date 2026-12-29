@@ -1,7 +1,7 @@
 {
   "name": "@vioku/react-native-escpos",
   "version": "0.3.0",
-  "description": "React Native ESC/POS thermal printer library with Bluetooth support.",
+  "description": "React Native ESC/POS & TSC thermal printer library for Android & iOS (BLE, Wi-Fi/TCP, plus Android Bluetooth SPP & USB) powered by Nitro Modules and Rust.",
   "main": "./lib/module/index.js",
   "types": "./lib/typescript/src/index.d.ts",
   "exports": {
@@ -54,10 +54,13 @@
   "keywords": [
     "react-native",
     "android",
+    "ios",
     "escpos",
     "tsc",
     "thermal-printer",
     "bluetooth",
+    "ble",
+    "wifi-printer",
     "pos"
   ],
   "repository": {

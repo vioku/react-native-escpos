@@ -4,20 +4,18 @@
 
 [![npm version](https://img.shields.io/npm/v/@vioku/react-native-escpos.svg)](https://www.npmjs.com/package/@vioku/react-native-escpos)
 [![CI](https://github.com/vioku/react-native-escpos/actions/workflows/ci.yml/badge.svg)](https://github.com/vioku/react-native-escpos/actions/workflows/ci.yml)
-[![platform](https://img.shields.io/badge/platform-Android%20(API%2024%2B)-3DDC84?logo=android&logoColor=white)](./docs/getting-started.md)
+[![android](https://img.shields.io/badge/Android-API%2024%2B-3DDC84?logo=android&logoColor=white)](./docs/getting-started.md)
+[![ios](https://img.shields.io/badge/iOS-15.1%2B-000000?logo=apple&logoColor=white)](./docs/getting-started.md)
 [![nitro](https://img.shields.io/badge/React%20Native-Nitro%20Modules-61DAFB?logo=react&logoColor=black)](https://nitro.margelo.com/)
-[![rust](https://img.shields.io/badge/core-Rust%20(Prebuilt%204%20ABIs)-DEA584?logo=rust&logoColor=black)](./docs/getting-started.md)
+[![rust](https://img.shields.io/badge/core-Rust%20(Prebuilt%20Android%20%2B%20iOS)-DEA584?logo=rust&logoColor=black)](./docs/getting-started.md)
 [![16kb](https://img.shields.io/badge/Android%2015%2B-16KB%20Page%20Aligned-0A7EA4)](./docs/getting-started.md)
 [![license](https://img.shields.io/github/license/vioku/react-native-escpos.svg)](./LICENSE)
 
-React Native thermal printer library for **ESC/POS receipts**, **TSC / TSPL labels**, and **Android Bluetooth Classic (SPP), BLE (GATT), Wi-Fi / LAN (TCP/IP), & USB / OTG** — built on **React Native New Architecture (Nitro Modules)** with a **Rust encoding core**.
+React Native thermal printer library for **ESC/POS receipts**, **TSC / TSPL labels**, and **BLE (GATT), Wi-Fi / LAN (TCP/IP), Android Bluetooth Classic (SPP), & USB / OTG** — built on **React Native New Architecture (Nitro Modules)** with a **Rust encoding core**.
 
 </div>
 
-The Rust core (`escpos-core`) ships as prebuilt, 16KB page-aligned `.so` binaries for all four Android ABIs, so app developers do **not** need a Rust toolchain installed. Compatible with standard ESC/POS and TSPL/TSC 58mm and 80mm thermal printers over Bluetooth Classic (SPP), Bluetooth Low Energy (BLE), Wi-Fi / LAN (raw TCP port 9100), or USB Host / OTG.
-
-> [!NOTE]
-> **Platform Support:** The **encoding engine** (`Escpos`, `ReceiptBuilder`, `Tsc`, image dithering, and `TextRenderer`) supports **Android (API 24–36)** and **iOS (15.1+)** via prebuilt Rust binaries (`.so` + `XCFramework`). Built-in printer transports currently support Android; iOS BLE and Wi-Fi/TCP transports are next on the roadmap (custom `PrinterTransport` adapters work on both platforms today).
+The Rust core (`escpos-core`) ships as prebuilt binaries for **Android** (4 ABIs, 16KB page-aligned `.so`) and **iOS** (`EscposFfi.xcframework`, `arm64` device + `arm64`/`x86_64` simulator), so app developers do **not** need a Rust toolchain installed. Compatible with standard ESC/POS and TSPL/TSC 58mm and 80mm thermal printers over **BLE (GATT)** and **Wi-Fi / LAN (raw TCP port 9100)** on both **Android & iOS**, plus **Bluetooth Classic (SPP)** and **USB Host / OTG** on **Android**.
 
 ---
 
@@ -25,21 +23,21 @@ The Rust core (`escpos-core`) ships as prebuilt, 16KB page-aligned `.so` binarie
 
 ### Encoding Engine
 
-| Feature | Android (API 24+) | iOS (15.1+) |
+| Feature | Android<br>(API 24+) | iOS<br>(15.1+) |
 | --- | :---: | :---: |
-| ESC/POS Commands, Tables, QR, Barcodes (`Rust FFI`) | ✅ | ✅ |
-| TSC / TSPL Labels (`Rust FFI`) | ✅ | ✅ |
-| PNG/JPEG Image Decode & Dithering (`Rust FFI`) | ✅ | ✅ *(byte-identical)* |
-| Universal Raster Text — CJK / RTL / Color Emoji | ✅ *(StaticLayout)* | ✅ *(CoreText)* |
+| ESC/POS Commands, Tables, QR, Barcodes<br>(`Rust FFI`) | ✅ | ✅ |
+| TSC / TSPL Labels<br>(`Rust FFI`) | ✅ | ✅ |
+| PNG/JPEG Image Decode & Dithering<br>(`Rust FFI`) | ✅ | ✅<br>*(byte-identical)* |
+| Universal Raster Text — CJK / RTL / Color Emoji | ✅<br>*(StaticLayout)* | ✅<br>*(CoreText)* |
 
 ### Connection / Transports
 
-| Connection | Android | iOS |
+| Connection | Android<br>(API 24+) | iOS<br>(15.1+) |
 | --- | :---: | :---: |
-| Bluetooth Classic (SPP) | ✅ | — *(MFi only)* |
-| Bluetooth Low Energy (BLE) | ✅ | Soon |
-| Wi-Fi / LAN (TCP/IP) | ✅ | Soon |
-| USB Host / OTG | ✅ | — |
+| Bluetooth Low Energy<br>(BLE GATT) | ✅ | ✅<br>*(CoreBluetooth)* |
+| Wi-Fi / LAN<br>(TCP/IP + mDNS / Subnet Scan) | ✅ | ✅<br>*(Network.framework + Bonjour)* |
+| Bluetooth Classic<br>(SPP) | ✅ | ❌ |
+| USB Host / OTG | ✅ | ❌ |
 | Custom `PrinterTransport` adapter | ✅ | ✅ |
 
 ---
@@ -50,10 +48,10 @@ The Rust core (`escpos-core`) ships as prebuilt, 16KB page-aligned `.so` binarie
 - **Fluent Receipt Builder** — compose receipts with `.group()`, `.each()`, `.if()`, scoped style defaults, tables, QR codes, barcodes, and reusable templates.
 - **Native & Universal Multilingual Text** — supports printer ROM encodings (`cp437`, `cp850`, `cp1252`, `gbk`, `shift_jis`, `utf8`, `auto`) and `mode: 'raster'` via Android `StaticLayout` / iOS `CoreText` (with 4×4 Bayer dithering for Color Emoji and physical RTL alignment parity) for Japanese, Chinese, Korean, Hindi, Thai, Arabic, and Emoji on printers without CJK/Unicode ROMs.
 - **Image Dithering & Caching** — `Escpos.prepareImage()` decodes PNG/JPEG once (`threshold`, `floyd-steinberg`, `atkinson`) with alpha-to-white compositing and vertical `GS v 0` raster banding.
-- **All 4 Android Transports Built-In** — **Bluetooth Classic (SPP)** (API 24–36 permissions, secure/insecure fallback), **BLE (GATT)** (auto-discovery + ATT MTU negotiation), **Wi-Fi / LAN (TCP/IP)** (multi-printer concurrent sockets, native one-shot `Tcp.send()`, mDNS + multi-port `/24` LAN discovery), and **USB Host / OTG** (multi-printer USB Hub, API 24–36 USB permission dialog, hot-plug attach/detach, bulk transfer).
+- **Cross-Platform BLE & Wi-Fi/TCP + Android SPP & USB Built-In** — **BLE (GATT)** on Android & iOS (3-tier auto-discovery for any printer UUID, CoreBluetooth backpressure, ATT MTU sizing, reconnect by saved UUID when known to iOS CoreBluetooth), **Wi-Fi / LAN (TCP/IP)** on Android & iOS (multi-printer concurrent sockets, native one-shot `Tcp.send()` with graceful FIN, Bonjour/NSD mDNS + multi-port `/24` LAN discovery), plus **Bluetooth Classic (SPP)** and **USB Host / OTG** on Android.
 - **TSC / TSPL Label Encoding** — declarative `Tsc.label()` builder for text, QR, barcodes, inverted-polarity `BITMAP` images, boxes, bars, erase, and reverse regions.
 - **Transport-Agnostic Facade** — decoupled `PrinterTransport` interface for unit testing or custom transport adapters.
-- **Optional React Hooks** — `@vioku/react-native-escpos/react` (`useBluetoothState`, `useBluetoothScan`, `usePrinter`, `useBleScan`, `useBlePrinter`, `useTcpScan`, `useTcpPrinter`, `useUsbDevices`, `useUsbPrinter`).
+- **Optional React Hooks** — `@vioku/react-native-escpos/react` (`useBleState`, `useBleScan`, `useBlePrinter`, `useTcpScan`, `useTcpPrinter`, `useBluetoothState`, `useBluetoothScan`, `usePrinter`, `useUsbDevices`, `useUsbPrinter`).
 
 ---
 
@@ -61,9 +59,9 @@ The Rust core (`escpos-core`) ships as prebuilt, 16KB page-aligned `.so` binarie
 
 | Requirement | Supported / Minimum |
 | --- | --- |
-| Platform | **Android** API 24–36 (full engine + 4 transports); **iOS** 15.1+ (full encoding engine; BLE/TCP transports coming soon) |
-| React Native | New Architecture with `react-native-nitro-modules` (`^0.37.2`) |
-| Expo | Development Build (`npx expo prebuild` / EAS Build); **Expo Go is not supported** |
+| Platform | **Android** API 24–36 (full engine + SPP, BLE, TCP, USB)<br>**iOS** 15.1+ (full engine + BLE GATT & Wi-Fi/LAN TCP) |
+| React Native | New Architecture (Nitro min RN 0.75+, tested on 0.89)<br>`react-native-nitro-modules` (`^0.37.2`) |
+| Expo | Development Build (`npx expo prebuild` / EAS Build)<br>**Expo Go is not supported** |
 | Rust toolchain | **Not required** for consumers (only needed when developing this library from source) |
 
 ---
@@ -80,6 +78,14 @@ npm install @vioku/react-native-escpos react-native-nitro-modules
 bun add @vioku/react-native-escpos react-native-nitro-modules
 ```
 
+For **iOS**, install CocoaPods dependencies:
+
+```sh
+cd ios && pod install
+# or, if your project uses Bundler:
+cd ios && bundle exec pod install
+```
+
 ### Expo
 
 ```sh
@@ -88,9 +94,10 @@ npx expo prebuild
 ```
 
 > [!NOTE]
-> Expo requires a **Development Build** (`npx expo run:android` or EAS Build). **Expo Go is not supported** because this package contains custom native Nitro Modules and prebuilt Rust binaries.
+> Expo requires a **Development Build** (`npx expo run:android`, `npx expo run:ios`, or EAS Build). **Expo Go is not supported** because this package contains custom native Nitro Modules and prebuilt Rust binaries.
 
-Android autolinking and Bluetooth manifest permissions (API 24–36, including `neverForLocation` on Android 12+) are configured automatically. See [Getting Started](./docs/getting-started.md) for React Native CLI, Expo, and permission setup details.
+- **Android:** Autolinking and Bluetooth manifest permissions (API 24–36, including `neverForLocation` on Android 12+) are configured automatically.
+- **iOS:** Declare `NSBluetoothAlwaysUsageDescription` (for BLE) and `NSLocalNetworkUsageDescription` + `NSBonjourServices` (`_pdl-datastream._tcp`, for Wi-Fi / LAN TCP) in your app's `Info.plist`. See [Getting Started — iOS Setup & Permissions](./docs/getting-started.md#ios-permissions-infoplist) for copy-pasteable `Info.plist` and Expo `app.json` snippets.
 
 ---
 
@@ -149,7 +156,7 @@ async function printSampleReceipt(macAddress: string): Promise<void> {
 | Printing Guides | [**Multilingual & Images**](./docs/multilingual-and-images.md) | Native code pages, raster text (JP/CN/KR/HI/TH/AR), `prepareImage()`, dithering, and banding |
 | Core Concepts | [**Bluetooth & Transports**](./docs/bluetooth-and-transport.md) | Bluetooth Classic (SPP), BLE (GATT), Wi-Fi / LAN (TCP/IP), USB / OTG, discovery, lifecycle, `read()`, and custom transports |
 | Printing Guides | [**TSC Labels**](./docs/tsc-labels.md) | Printing thermal sticker labels with `Tsc.label()` |
-| Hooks | [**React Hooks**](./docs/react-hooks.md) | `useBluetoothState`, `useBluetoothScan`, `usePrinter`, `useBleScan`, `useBlePrinter`, `useTcpScan`, `useTcpPrinter`, `useUsbDevices`, and `useUsbPrinter` |
+| Hooks | [**React Hooks**](./docs/react-hooks.md) | `useBleState`, `useBleScan`, `useBlePrinter`, `useTcpScan`, `useTcpPrinter`, `useBluetoothState`, `useBluetoothScan`, `usePrinter`, `useUsbDevices`, and `useUsbPrinter` |
 | API Reference | [**API Reference**](./docs/api-reference.md) | Complete exports, signatures, option tables, types, and `EscposErrorCode` reference |
 | Resources | [**Troubleshooting & FAQ**](./docs/troubleshooting.md) | Build issues, chunking, non-Latin scripts, pairing, Android 10–11 discovery, and QR fallback |
 
@@ -157,9 +164,9 @@ async function printSampleReceipt(macAddress: string): Promise<void> {
 
 ## Limitations
 
-- **Built-in iOS transports are not yet implemented** — the encoding engine (`Escpos`, `ReceiptBuilder`, `Tsc`, `prepareImage`, `prepareText`, `rasterText`) runs natively on both Android and iOS, while built-in `Bluetooth`, `Ble`, `Tcp`, and `Usb` transports currently run on Android (calling Android-only transport APIs on iOS throws `EscposError('UNSUPPORTED_PLATFORM')`). Custom transports or test mocks can be plugged in on any platform via [`PrinterTransport`](./docs/bluetooth-and-transport.md#custom-printertransport).
+- **Bluetooth Classic (SPP) and USB Host/OTG are Android-only** — Apple restricts Classic Bluetooth SPP to MFi-certified hardware (`ExternalAccessory`) and does not expose raw USB Host bulk transfers to standard iOS apps. On iOS, use **BLE (GATT)** (`Ble` / `createBlePrinter`), **Wi-Fi / LAN (TCP/IP)** (`Tcp` / `createTcpPrinter`), or a custom [`PrinterTransport`](./docs/bluetooth-and-transport.md#custom-printertransport) adapter.
 - **Native text encoding depends on printer firmware ROM** — use `mode: 'raster'` or `Escpos.rasterText()` for scripts not present in the printer's ROM.
-- **`Bluetooth.disable()` is not provided** — Android 13 (API 33+) removed silent Bluetooth toggling for third-party apps.
+- **Silent Bluetooth toggling is restricted by mobile OSes** — Android 13+ removed `Bluetooth.disable()`, and iOS does not allow apps to toggle the Bluetooth radio programmatically (`Ble.requestEnable()` returns `Ble.isEnabled()` on iOS).
 
 ---
 

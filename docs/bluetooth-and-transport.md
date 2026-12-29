@@ -154,7 +154,9 @@ if (response.length > 0) {
 
 ## Bluetooth Low Energy (BLE)
 
-For dual-mode or BLE-only thermal printers, use the `Ble` namespace and `createBlePrinter()`. `Ble` shares the same Android runtime permission flow (`API 24–36`, `neverForLocation` on Android 12+) and returns the same `PrinterTransport` interface as Bluetooth Classic.
+For dual-mode or BLE-only thermal printers on **both Android and iOS**, use the `Ble` namespace and `createBlePrinter()`.
+- **Android:** Shares the API 24–36 runtime permission flow (`neverForLocation` on Android 12+).
+- **iOS:** Backed by Apple's `CoreBluetooth` (`CBCentralManager` initialized lazily so startup never triggers a surprise permission prompt). Declare `NSBluetoothAlwaysUsageDescription` in `Info.plist`.
 
 ### Scanning & Connecting Over BLE
 
@@ -172,14 +174,20 @@ async function scanAndPrintBle(): Promise<void> {
     throw new Error('Bluetooth permission denied');
   }
   if (!(await Ble.isEnabled())) {
-    const enabled = await Ble.requestEnable();
+    const enabled = await Ble.requestEnable(); // Opens dialog on Android; returns current state on iOS
     if (!enabled) {
       throw new Error('Bluetooth is disabled');
     }
   }
 
+  let printerAddress = '';
   const unsubFound = Ble.on('deviceFound', (device) => {
+    // Android: MAC address ("AA:BB:CC:DD:EE:FF")
+    // iOS: CoreBluetooth peripheral UUID ("550E8400-E29B-41D4-A716-446655440000")
     console.log('BLE found:', device.name, device.address, `${device.rssi} dBm`);
+    if (!printerAddress && device.name) {
+      printerAddress = device.address;
+    }
   });
   const unsubFailed = Ble.on('scanFailed', ({ code, reason }) => {
     console.warn('BLE scan failed:', code, reason);
@@ -196,14 +204,14 @@ async function scanAndPrintBle(): Promise<void> {
   unsubFailed();
   unsubDone();
 
-  const printer = await createBlePrinter('AA:BB:CC:DD:EE:FF', {
+  const printer = await createBlePrinter(printerAddress, {
     timeoutMs: 10_000,
-    mtu: 512, // auto-negotiates ATT MTU; chunk size automatically caps to (mtu - 3)
-    autoRetry: true, // retries once on transient Android GATT status 133
-    // Optional overrides when a printer uses non-standard GATT UUIDs:
-    // serviceUuid: '000018f0-0000-1000-8000-00805f9b34fb',
-    // writeCharacteristicUuid: '00002af1-0000-1000-8000-00805f9b34fb',
-    // notifyCharacteristicUuid: '00002af0-0000-1000-8000-00805f9b34fb',
+    mtu: 512, // Android negotiates ATT MTU; iOS reads maximumWriteValueLength automatically (capped by mtu - 3 if lower)
+    autoRetry: true, // retries once on transient Android GATT 133 or transient iOS CoreBluetooth connect errors
+    // Optional overrides when a printer exposes multiple writable characteristics:
+    // serviceUuid: '18F0', // accepts 16-bit, 32-bit, or 128-bit UUIDs
+    // writeCharacteristicUuid: '2AF1',
+    // notifyCharacteristicUuid: '2AF0',
   });
 
   try {
@@ -224,23 +232,28 @@ async function scanAndPrintBle(): Promise<void> {
 }
 ```
 
-### BLE vs Bluetooth Classic Differences
+### BLE vs Bluetooth Classic Differences & iOS Notes
 
-- **Naming:** BLE uses `startScan` / `stopScan` / `scanFinished` / `scanFailed` (matching Android `BluetoothLeScanner`), whereas Classic uses `startDiscovery` / `stopDiscovery` / `discoveryFinished`.
-- **No `unpair()` on `Ble`:** BLE thermal printers typically connect over GATT without requiring Android system bonding. If you need to remove a bonded Classic device, use `Bluetooth.unpair(address)`.
-- **Shared Bluetooth adapter helpers:** `Ble.requestEnable()` and `Ble.on('bluetoothStateChanged', ...)` delegate to the same Android Bluetooth adapter manager as `Bluetooth`, avoiding duplicate system receivers.
-- **Automatic GATT discovery & MTU sizing:** `BleConnection` discovers GATT services first, resolves well-known thermal printer UUIDs (`18F0`/`2AF1`, `FFF0`/`FFF2`, `49535343-...`, `E7810A71-...`, `AE30`) or falls back to the first writable characteristic, negotiates MTU, and awaits CCCD notification setup before returning. If a chunk write times out, the stalled GATT connection is closed immediately (fail-fast) so late callbacks cannot corrupt subsequent writes.
+- **Cross-platform `Ble` vs Android-only `Bluetooth` (SPP):** `Ble` works natively on both **Android** and **iOS** (`CoreBluetooth`), including `Ble.on('bluetoothStateChanged', ...)` and `useBleState()`. Classic `Bluetooth` (SPP) is Android-only due to Apple's MFi restriction.
+- **Device `address` format (Android MAC vs iOS UUID):** Android exposes Bluetooth MAC addresses (`"AA:BB:CC:DD:EE:FF"`), whereas Apple hides MAC addresses for privacy and exposes a per-app RFC-4122 peripheral UUID (`"550E8400-E29B-41D4-A716-446655440000"`). Persist `device.address` as an opaque string — on iOS, `Ble.connect(savedUuid)` first checks the active scan cache and then falls back to `CBCentralManager.retrievePeripherals(withIdentifiers:)`. Note that `retrievePeripherals` only resolves peripherals previously known to CoreBluetooth on that device; if it returns empty (e.g. a printer never connected before or after a Bluetooth cache reset), `connect()` throws `DEVICE_NOT_FOUND` and you should run `Ble.startScan()` first.
+- **Background BLE printing on iOS:** If your app must finish a print job or maintain a BLE connection while backgrounded, declare `UIBackgroundModes` with `bluetooth-central` in `Info.plist`. Without it, iOS suspends the app shortly after moving to the background and active BLE writes will stall or disconnect.
+- **3-tier GATT discovery (any printer UUID works):**
+  1. Explicit `serviceUuid` / `writeCharacteristicUuid` / `notifyCharacteristicUuid` overrides if provided (16-bit, 32-bit, or 128-bit UUIDs).
+  2. Priority well-known thermal printer profiles (`18F0`/`2AF1`, `FFF0`/`FFF2`, `49535343-...` ISSC, `E7810A71-...` Star/Epson, `AE30`/`AE01`, `FFE0`/`FFE1` HM-10, `6E400001`/`6E400002` Nordic UART).
+  3. **Universal fallback** across all non-system GATT services (skipping `1800`/`1801`/`180A`/`180F`) so printers with custom/proprietary vendor UUIDs work automatically.
+- **Backpressure & pacing:** On iOS, `.writeWithoutResponse` strictly respects `CBPeripheral.canSendWriteWithoutResponse` and suspends until `peripheralIsReady(toSendWriteWithoutResponse:)` with a 5 s fail-fast stall watchdog. Always pass a small `delayMs` (e.g. `5–10` ms) for budget thermal printers with small RAM buffers.
 - **Two-way `Ble.read(timeoutMs)` semantics:**
-  - Requires the printer to expose a `NOTIFY` or `INDICATE` characteristic (CCCD `0x2902` is enabled automatically during `connect()`).
+  - Requires the printer to expose a `NOTIFY` or `INDICATE` characteristic (enabled automatically during `connect()` — awaited on Android and best-effort up to 2 s on iOS before returning so connect never hangs on quirky printers).
   - Returns an empty `Uint8Array` (`length === 0`) when no notification arrives within `timeoutMs`.
-  - Coalesces multi-notification responses arriving within 20 ms of each packet (up to 500 ms total).
-  - Shares the same single-threaded `ioExecutor` as `Ble.write()`, so an active `read()` waiting for `timeoutMs` serializes subsequent `write()` calls until it completes.
+  - Coalesces multi-notification responses arriving within 20 ms of each packet (up to 500 ms total, bounded at 64 KB).
 
 ---
 
 ## Wi-Fi and LAN (TCP/IP)
 
-For Ethernet or Wi-Fi thermal printers (raw TCP port `9100` / HP JetDirect / AppSocket) and print servers (such as PrtEasyServer or Windows raw spoolers), use the `Tcp` namespace and `createTcpPrinter()`. **No Android runtime permissions are required** (`INTERNET` and `ACCESS_NETWORK_STATE` are install-time normal permissions merged automatically).
+For Ethernet or Wi-Fi thermal printers (raw TCP port `9100` / HP JetDirect / AppSocket) and print servers (such as PrtEasyServer or Windows raw spoolers) on **both Android and iOS**, use the `Tcp` namespace and `createTcpPrinter()`.
+- **Android:** No runtime permissions required (`INTERNET` and `ACCESS_NETWORK_STATE` are merged automatically).
+- **iOS:** Backed by Apple's `Network.framework` + `dnssd`. Declare `NSLocalNetworkUsageDescription` and `NSBonjourServices` (`["_pdl-datastream._tcp"]`) in `Info.plist`. If the user denies Local Network access, `Tcp.connect()`, `Tcp.ping()`, `Tcp.send()`, and `useTcpScan()` report `EscposError('PERMISSION_DENIED')`.
 
 ### One-Shot Printing (`Tcp.send`) — Recommended for Port 9100
 
@@ -292,7 +305,7 @@ try {
 
 ### LAN Printer Discovery (mDNS + Multi-Port `/24` Subnet Probe)
 
-`Tcp.startScan()` combines Android `NsdManager` mDNS discovery (`_pdl-datastream._tcp.`) with a bounded 32-thread `/24` IPv4 subnet port scanner. You can probe multiple ports at once (e.g. when a single print server exposes Cashier on `9100`, Kitchen on `9101`, and Bar on `9102`):
+`Tcp.startScan()` combines mDNS / Bonjour discovery (`_pdl-datastream._tcp.` via Android `NsdManager` / iOS `NWBrowser` + `dnssd` without opening port 9100 during discovery) with a bounded 32-slot `/24` IPv4 subnet port scanner. You can probe multiple ports at once (e.g. when a single print server exposes Cashier on `9100`, Kitchen on `9101`, and Bar on `9102`):
 
 ```ts
 import { Tcp } from '@vioku/react-native-escpos';
@@ -325,7 +338,7 @@ unsubDone();
 ### Wi-Fi / TCP Notes & Caveats
 
 - **Multi-printer vs `useTcpPrinter()`:** The `Tcp` namespace and `createTcpPrinter()` support multiple simultaneous printers, whereas the React hook `useTcpPrinter()` manages a single connection per hook instance. Use `Tcp` / `createTcpPrinter()` directly (or mount multiple `useTcpPrinter()` instances) for multi-printer workflows.
-- **Subnet scan scope:** Auto-detected subnet probing scans IPv4 `/24` LAN networks (preferring active Wi-Fi/Ethernet via `ConnectivityManager` to avoid VPN interfaces). Direct `connect()`, `send()`, and `ping()` also accept IPv6 hosts (e.g. `Tcp.connect('::1', { port: 9100 })`, which produces the canonical connection `id` `'[::1]:9100'`).
+- **Subnet scan scope:** Auto-detected subnet probing scans IPv4 `/24` LAN networks (preferring active Wi-Fi/Ethernet via Android `ConnectivityManager` / iOS `getifaddrs()` `en0`/`en*` while skipping VPN `utun*`, cellular, and link-local interfaces). Direct `connect()`, `send()`, and `ping()` also accept IPv6 hosts (e.g. `Tcp.connect('::1', { port: 9100 })`, which produces the canonical connection `id` `'[::1]:9100'`).
 - **Potential false positives:** Subnet probing identifies any host accepting TCP connections on the scanned port(s); non-printer services listening on port `9100` may appear in results with `source: 'subnet'`.
 
 ---

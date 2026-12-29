@@ -10,15 +10,16 @@ Optional React hooks are exported from the `@vioku/react-native-escpos/react` su
 
 | Hook | Return Type | Purpose |
 | --- | --- | --- |
-| `useBluetoothState()` | `BluetoothStateResult` | Tracks `supported`, `enabled`, `loading`; subscribes to `bluetoothStateChanged`; exposes `refresh()`, `requestEnable()`, `requestPermissions()`. |
-| `useBluetoothScan()` | `BluetoothScanResult` | Tracks Classic SPP `pairedDevices`, deduplicated `devices`, `scanning`, `error`; subscribes to `deviceFound` & `discoveryFinished`; exposes `startScan()`, `stopScan()`, `refreshPaired()`. |
-| `usePrinter()` | `PrinterHookResult` | Manages active Classic SPP connection (`device`, `connected`, `connecting`, `printing`, `error`, `connect()`, `disconnect()`, `print()`). |
+| `useBleState()` | `BluetoothStateResult` | Cross-platform (Android + iOS) BLE hardware `supported`, `enabled`, `loading`, `refresh()`, `requestEnable()`, `requestPermissions()`, subscribed to `Ble.on('bluetoothStateChanged')`. |
 | `useBleScan()` | `BleScanResult` | Tracks deduplicated BLE `devices` (with `rssi`), `scanning`, `error`; subscribes to `deviceFound`, `scanFinished`, & `scanFailed`; exposes `startScan(options?)`, `stopScan()`. |
 | `useBlePrinter()` | `BlePrinterHookResult` | Manages active BLE GATT connection (`device`, `connected`, `connecting`, `printing`, `error`, `connect(address, options?)`, `disconnect()`, `print()`). |
-| `useTcpScan()` | `TcpScanResult` | Tracks deduplicated LAN `devices` (mDNS + multi-port `/24` subnet), `scanning`, `error`; subscribes to `deviceFound`, `scanFinished`, & `scanFailed`; exposes `startScan(options?)`, `stopScan()`. |
+| `useTcpScan()` | `TcpScanResult` | Tracks deduplicated LAN `devices` (mDNS + multi-port `/24` subnet), `scanning`, `error` (maps iOS `-65570` to `PERMISSION_DENIED`); subscribes to `deviceFound`, `scanFinished`, & `scanFailed`; exposes `startScan(options?)`, `stopScan()`. |
 | `useTcpPrinter()` | `TcpPrinterHookResult` | Manages a single Wi-Fi / LAN TCP printer (`device`, `connected`, `connecting`, `printing`, `error`, `connect()`, `disconnect()`, `print()`, one-shot `send()`, `ping()`). For multi-printer workflows, use `Tcp` / `createTcpPrinter()` directly. |
+| `useBluetoothState()` | `BluetoothStateResult` | Android Classic SPP `supported`, `enabled`, `loading`, `refresh()`, `requestEnable()`, `requestPermissions()`. |
+| `useBluetoothScan()` | `BluetoothScanResult` | Tracks Android Classic SPP `pairedDevices`, deduplicated `devices`, `scanning`, `error`; subscribes to `deviceFound` & `discoveryFinished`; exposes `startScan()`, `stopScan()`, `refreshPaired()`. |
+| `usePrinter()` | `PrinterHookResult` | Manages active Android Classic SPP connection (`device`, `connected`, `connecting`, `printing`, `error`, `connect()`, `disconnect()`, `print()`). |
 | `useUsbDevices(options?)` | `UsbDevicesResult` | Lists attached Android USB / OTG printers (`supported`, `devices`, `loading`, `error`, `refresh()`) and auto-refreshes on `deviceAttached` / `deviceDetached`. |
-| `useUsbPrinter()` | `UsbPrinterHookResult` | Manages a single USB / OTG printer (`device`, `connected`, `connecting`, `printing`, `error`, `connect(deviceId, options?)`, `disconnect()`, `print()`). Syncs existing connection on mount. |
+| `useUsbPrinter()` | `UsbPrinterHookResult` | Manages a single Android USB / OTG printer (`device`, `connected`, `connecting`, `printing`, `error`, `connect(deviceId, options?)`, `disconnect()`, `print()`). Syncs existing connection on mount. |
 
 ## Example Screen
 
@@ -116,19 +117,19 @@ export function PrinterScreen() {
 }
 ```
 
-## Using BLE Hooks (`useBleScan` & `useBlePrinter`)
+## Using BLE Hooks (`useBleState`, `useBleScan` & `useBlePrinter`)
 
-For BLE printers, swap `useBluetoothScan` and `usePrinter` for `useBleScan` and `useBlePrinter` — `useBluetoothState` still tracks Bluetooth permissions and adapter state for both Classic and BLE:
+For cross-platform BLE printers (Android & iOS), use `useBleState()` together with `useBleScan()` and `useBlePrinter()`:
 
 ```tsx
-import { useBlePrinter, useBleScan, useBluetoothState } from '@vioku/react-native-escpos/react';
+import { useBlePrinter, useBleScan, useBleState } from '@vioku/react-native-escpos/react';
 
-const bt = useBluetoothState();
+const ble = useBleState();
 const bleScan = useBleScan();
 const blePrinter = useBlePrinter();
 
-// Start BLE scan (auto-stops after 10s)
-await bt.requestPermissions();
+// Request Bluetooth permission & start BLE scan (auto-stops after 10s)
+await ble.requestPermissions();
 await bleScan.startScan({ timeoutMs: 10_000 });
 
 // Connect & print

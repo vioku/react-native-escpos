@@ -160,11 +160,34 @@ jobs:
           yarn turbo run build:android --cache-dir="${{ env.TURBO_CACHE_DIR }}"
 
   ios-engine:
+    name: iOS (Engine, TCP, BLE, XCTest & arm64)
     runs-on: macos-15
+
+    env:
+      PINNED_XCODE_VERSION: "16.4"
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Select pinned Xcode version
+        run: |
+          PINNED_APP="/Applications/Xcode_${PINNED_XCODE_VERSION}.app"
+          if [ -d "${PINNED_APP}" ]; then
+            sudo xcode-select -s "${PINNED_APP}/Contents/Developer"
+          else
+            echo "::warning::Pinned ${PINNED_APP} not found on runner; available Xcode installations:"
+            ls -d /Applications/Xcode*.app || true
+          fi
+          xcodebuild -version
+          swift --version
+
+      - name: Verify example iOS Info.plist privacy keys
+        run: |
+          PLIST="example/ios/ViokuReactNativeEscposExample/Info.plist"
+          grep -q "NSBluetoothAlwaysUsageDescription" "${PLIST}"
+          grep -q "NSLocalNetworkUsageDescription" "${PLIST}"
+          grep -q "_pdl-datastream._tcp" "${PLIST}"
 
       - name: Verify EscposFfi.xcframework headers, minos, and per-arch C ABI symbol parity
         run: |
