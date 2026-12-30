@@ -41,16 +41,9 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
   private var isShutdown = false
   private var knownUnsupported = false
 
-  // Strictly confined to `self.queue`.
-  private var centralManager: CBCentralManager?
-  private var lastReportedEnabled: Bool?
-  private var stateWaiters: [(id: UInt64, timer: DispatchSourceTimer?, continuation: CheckedContinuation<(CBCentralManager?, CBManagerState), Never>)] = []
-  private var nextWaiterId: UInt64 = 1
-
-  private var isScanning = false
-  private var scanTimer: DispatchSourceTimer?
-  private var discoveredPeripherals: [UUID: CBPeripheral] = [:]
-  private var discoveredMeta: [UUID: (name: String, rssi: Int)] = [:]
+  // Child store holding all `self.queue`-confined CoreBluetooth central state so `deinit`
+  // can schedule asynchronous teardown on `centralState` without resurrecting `BleManager`.
+  private let centralState = BleCentralState()
 
   override init() {
     super.init()
@@ -99,22 +92,9 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
     guard shouldCleanup else { return }
 
     connectAbort.signalDisconnect()
-
-    queue.async { [self] in
-      stopScanOnQueue(notify: false)
-      let waiters = stateWaiters
-      stateWaiters.removeAll()
-      for w in waiters {
-        w.timer?.cancel()
-        w.continuation.resume(returning: (nil, .unknown))
-      }
-      centralManager?.delegate = nil
-      centralManager = nil
-      discoveredPeripherals.removeAll()
-      discoveredMeta.removeAll()
-    }
-
+    centralState.shutdown(on: queue)
     connection.shutdown()
+
     deviceFoundListeners.removeAll()
     scanFinishedListeners.removeAll()
     scanFailedListeners.removeAll()
@@ -233,14 +213,14 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
             // in long-running POS sessions, preserving only any currently connected peripheral.
             let connectedId = connection.currentDeviceSnapshot().flatMap { UUID(uuidString: $0.address) }
             if let connectedId {
-              discoveredPeripherals = discoveredPeripherals.filter { $0.key == connectedId }
-              discoveredMeta = discoveredMeta.filter { $0.key == connectedId }
+              centralState.discoveredPeripherals = centralState.discoveredPeripherals.filter { $0.key == connectedId }
+              centralState.discoveredMeta = centralState.discoveredMeta.filter { $0.key == connectedId }
             } else {
-              discoveredPeripherals.removeAll(keepingCapacity: false)
-              discoveredMeta.removeAll(keepingCapacity: false)
+              centralState.discoveredPeripherals.removeAll(keepingCapacity: false)
+              centralState.discoveredMeta.removeAll(keepingCapacity: false)
             }
 
-            isScanning = true
+            centralState.isScanning = true
 
             let serviceFilter: [CBUUID]? = config.serviceUuids.isEmpty ? nil : config.serviceUuids
             central.scanForPeripherals(
@@ -249,7 +229,8 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
             )
 
             if config.timeoutMs > 0 {
-              scanTimer = BleTimer.makeOneShot(on: queue, delayMs: config.timeoutMs) { [weak self] in
+              centralState.scanTimer = BleTimer.makeOneShot(on: queue, delayMs: config.timeoutMs) {
+                [weak self] in
                 self?.stopScanOnQueue(notify: true)
               }
             }
@@ -278,23 +259,11 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
   }
 
   private func stopScanOnQueue(notify: Bool) {
-    scanTimer?.cancel()
-    scanTimer = nil
-    let wasScanning = isScanning
-    isScanning = false
-
-    if let central = centralManager, central.state == .poweredOn, central.isScanning {
-      central.stopScan()
-    }
-
-    if notify && wasScanning {
-      let listeners = scanFinishedListeners.snapshot()
-      callbackQueue.async {
-        for listener in listeners {
-          listener()
-        }
-      }
-    }
+    centralState.stopScanOnQueue(
+      notify: notify,
+      scanFinishedListeners: scanFinishedListeners,
+      callbackQueue: callbackQueue
+    )
   }
 
   // MARK: - Connection Management
@@ -348,8 +317,8 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
             queue.async { [self] in
               stopScanOnQueue(notify: true)
 
-              let meta = discoveredMeta[peripheralUuid]
-              if let cached = discoveredPeripherals[peripheralUuid] {
+              let meta = centralState.discoveredMeta[peripheralUuid]
+              if let cached = centralState.discoveredPeripherals[peripheralUuid] {
                 continuation.resume(
                   returning: (cached, meta?.name ?? cached.name ?? "", meta?.rssi ?? 0)
                 )
@@ -359,7 +328,7 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
               // Reconnect without re-scanning using CoreBluetooth's persisted peripheral registry.
               if let retrieved = central.retrievePeripherals(withIdentifiers: [peripheralUuid]).first
               {
-                discoveredPeripherals[peripheralUuid] = retrieved
+                centralState.discoveredPeripherals[peripheralUuid] = retrieved
                 continuation.resume(
                   returning: (retrieved, meta?.name ?? retrieved.name ?? "", meta?.rssi ?? 0)
                 )
@@ -615,7 +584,7 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
           return
         }
 
-        if centralManager == nil {
+        if centralState.centralManager == nil {
           if !allowPrompt && CBManager.authorization != .allowedAlways {
             continuation.resume(returning: (nil, .unauthorized))
             return
@@ -623,7 +592,7 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
           ensureCentralCreatedOnQueue()
         }
 
-        guard let central = centralManager else {
+        guard let central = centralState.centralManager else {
           continuation.resume(returning: (nil, .unsupported))
           return
         }
@@ -633,36 +602,39 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
           return
         }
 
-        let waiterId = nextWaiterId
-        nextWaiterId &+= 1
+        let waiterId = centralState.nextWaiterId
+        centralState.nextWaiterId &+= 1
         let useShortTimeout = BlePermissionHelpers.shouldUseShortCentralReadyTimeout(
           allowPrompt: allowPrompt,
           isNotDetermined: CBManager.authorization == .notDetermined
         )
+        let stateStore = centralState
         let timer: DispatchSourceTimer? =
           if useShortTimeout {
             BleTimer.makeOneShot(
               on: queue,
               delayMs: BleConstants.centralReadyTimeoutMs
-            ) { [weak self] in
-              guard let self else { return }
-              if let idx = self.stateWaiters.firstIndex(where: { $0.id == waiterId }) {
-                let entry = self.stateWaiters.remove(at: idx)
+            ) { [weak stateStore] in
+              guard let stateStore else { return }
+              if let idx = stateStore.stateWaiters.firstIndex(where: { $0.id == waiterId }) {
+                let entry = stateStore.stateWaiters.remove(at: idx)
                 entry.timer?.cancel()
-                entry.continuation.resume(returning: (self.centralManager, self.centralManager?.state ?? .unknown))
+                entry.continuation.resume(
+                  returning: (stateStore.centralManager, stateStore.centralManager?.state ?? .unknown)
+                )
               }
             }
           } else {
             nil
           }
-        stateWaiters.append((waiterId, timer, continuation))
+        centralState.stateWaiters.append((waiterId, timer, continuation))
       }
     }
   }
 
   private func ensureCentralCreatedOnQueue() {
-    guard centralManager == nil, !lock.withLock({ isShutdown }) else { return }
-    centralManager = CBCentralManager(
+    guard centralState.centralManager == nil, !lock.withLock({ isShutdown }) else { return }
+    centralState.centralManager = CBCentralManager(
       delegate: centralBridge,
       queue: queue,
       options: [CBCentralManagerOptionShowPowerAlertKey: false]
@@ -675,9 +647,9 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
       lock.withLock { knownUnsupported = true }
     }
 
-    if state != .unknown && state != .resetting && !stateWaiters.isEmpty {
-      let waiters = stateWaiters
-      stateWaiters.removeAll()
+    if state != .unknown && state != .resetting && !centralState.stateWaiters.isEmpty {
+      let waiters = centralState.stateWaiters
+      centralState.stateWaiters.removeAll()
       for w in waiters {
         w.timer?.cancel()
         w.continuation.resume(returning: (central, state))
@@ -685,7 +657,7 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
     }
 
     if state == .poweredOff || state == .unauthorized || state == .unsupported {
-      if isScanning {
+      if centralState.isScanning {
         let code =
           state == .unauthorized
           ? BleConstants.errPermissionDenied
@@ -706,8 +678,8 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
     }
 
     let enabled = (state == .poweredOn)
-    if lastReportedEnabled != enabled {
-      lastReportedEnabled = enabled
+    if centralState.lastReportedEnabled != enabled {
+      centralState.lastReportedEnabled = enabled
       let listeners = stateChangedListeners.snapshot()
       callbackQueue.async {
         for listener in listeners {
@@ -722,7 +694,7 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
     advertisementData: [String: Any],
     rssi: NSNumber
   ) {
-    guard isScanning else { return }
+    guard centralState.isScanning else { return }
 
     let uuid = peripheral.identifier
     let address = uuid.uuidString
@@ -730,10 +702,10 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
     let resolvedName = (advName?.isEmpty == false ? advName : nil) ?? peripheral.name ?? ""
     let cleanRssi = BleValidation.sanitizeRssi(rssi.intValue)
 
-    discoveredPeripherals[uuid] = peripheral
-    let existingName = discoveredMeta[uuid]?.name ?? ""
+    centralState.discoveredPeripherals[uuid] = peripheral
+    let existingName = centralState.discoveredMeta[uuid]?.name ?? ""
     let bestName = resolvedName.isEmpty ? existingName : resolvedName
-    discoveredMeta[uuid] = (bestName, cleanRssi)
+    centralState.discoveredMeta[uuid] = (bestName, cleanRssi)
 
     let snapshot = BleDeviceSnapshot(
       name: bestName,
@@ -760,6 +732,72 @@ final class BleManager: HybridBleManagerSpec, @unchecked Sendable {
 
   fileprivate func handleDidDisconnectOnQueue(_ peripheral: CBPeripheral, error: Error?) {
     connection.handleDidDisconnectOnQueue(peripheral, error: error)
+  }
+}
+
+// MARK: - Queue-Confined CoreBluetooth Central State (Safe Across BleManager.deinit)
+
+/// Owns all `BleManager.queue`-confined CoreBluetooth central state as a separate child object.
+///
+/// Separating this store from `BleManager` prevents Swift object resurrection during `deinit`
+/// (e.g. Hermes GC finalization on React Native JS reload): `BleManager.cleanup()` calls
+/// `centralState.shutdown(on: queue)` which captures `BleCentralState` (refcount >= 1), never
+/// the dying `BleManager` instance.
+final class BleCentralState: @unchecked Sendable {
+  var centralManager: CBCentralManager?
+  var lastReportedEnabled: Bool?
+  var stateWaiters:
+    [(
+      id: UInt64,
+      timer: DispatchSourceTimer?,
+      continuation: CheckedContinuation<(CBCentralManager?, CBManagerState), Never>
+    )] = []
+  var nextWaiterId: UInt64 = 1
+
+  var isScanning = false
+  var scanTimer: DispatchSourceTimer?
+  var discoveredPeripherals: [UUID: CBPeripheral] = [:]
+  var discoveredMeta: [UUID: (name: String, rssi: Int)] = [:]
+
+  func stopScanOnQueue(
+    notify: Bool,
+    scanFinishedListeners: BleListenerRegistry<() -> Void>?,
+    callbackQueue: DispatchQueue?
+  ) {
+    scanTimer?.cancel()
+    scanTimer = nil
+    let wasScanning = isScanning
+    isScanning = false
+
+    if let central = centralManager, central.state == .poweredOn, central.isScanning {
+      central.stopScan()
+    }
+
+    if notify && wasScanning, let listeners = scanFinishedListeners?.snapshot(), let callbackQueue {
+      callbackQueue.async {
+        for listener in listeners {
+          listener()
+        }
+      }
+    }
+  }
+
+  /// Asynchronously tears down all queue-confined CoreBluetooth resources without blocking the
+  /// caller thread and without capturing `BleManager`.
+  func shutdown(on queue: DispatchQueue) {
+    queue.async { [self] in
+      stopScanOnQueue(notify: false, scanFinishedListeners: nil, callbackQueue: nil)
+      let waiters = stateWaiters
+      stateWaiters.removeAll()
+      for w in waiters {
+        w.timer?.cancel()
+        w.continuation.resume(returning: (nil, .unknown))
+      }
+      centralManager?.delegate = nil
+      centralManager = nil
+      discoveredPeripherals.removeAll(keepingCapacity: false)
+      discoveredMeta.removeAll(keepingCapacity: false)
+    }
   }
 }
 

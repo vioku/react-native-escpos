@@ -624,4 +624,61 @@ final class BleManagerTests: XCTestCase {
     XCTAssertEqual(sem2.wait(timeout: .now() + 2.0), .success)
     XCTAssertEqual(secondRead, Data(repeating: 0x33, count: 512))
   }
+
+  // MARK: - Deinit Safety (JS Reload / Hermes GC Without Explicit dispose())
+
+  func testBleManagerDeinitWithoutDisposeDoesNotResurrectOrCrash() throws {
+    // Reproduces React Native Fast Refresh / Hermes GC finalizing `BleManager` directly via
+    // `deinit` without calling `dispose()` first. Previously `cleanup()` captured `[self]`
+    // in `queue.async`, causing Swift object resurrection / `EXC_BAD_ACCESS`.
+    for _ in 0..<25 {
+      try autoreleasepool {
+        let manager = BleManager()
+        let unsubFound = try manager.onDeviceFound { _ in }
+        let unsubState = try manager.onBluetoothStateChanged { _ in }
+        let unsubDisc = try manager.onDisconnected { _ in }
+        _ = try manager.isSupported()
+        _ = try manager.getNegotiatedMtu()
+        _ = try awaitBlePromise(try manager.getConnectedDevice())
+        unsubFound()
+        unsubState()
+        unsubDisc()
+        // Intentionally do NOT call `manager.dispose()` — let `deinit` run cleanup directly.
+      }
+    }
+
+    // Also verify `dispose()` followed by `deinit` stays idempotent.
+    autoreleasepool {
+      let manager = BleManager()
+      manager.dispose()
+      manager.dispose()
+    }
+
+    // Verify `BleCentralState.shutdown(on:)` cleanly resumes pending stateWaiters without leaks.
+    let queue = DispatchQueue(label: "com.vioku.escpos.tests.ble.centralstate")
+    let state = BleCentralState()
+    let sem = DispatchSemaphore(value: 0)
+    var observedState: CBManagerState?
+
+    Task {
+      let (_, resolvedState) = await withCheckedContinuation {
+        (cont: CheckedContinuation<(CBCentralManager?, CBManagerState), Never>) in
+        queue.async {
+          let timer = BleTimer.makeOneShot(on: queue, delayMs: 5_000) {}
+          state.stateWaiters.append((1, timer, cont))
+          state.shutdown(on: queue)
+        }
+      }
+      observedState = resolvedState
+      sem.signal()
+    }
+
+    XCTAssertEqual(sem.wait(timeout: .now() + 2.0), .success)
+    XCTAssertEqual(observedState, .unknown)
+    queue.sync {
+      XCTAssertTrue(state.stateWaiters.isEmpty)
+      XCTAssertFalse(state.isScanning)
+      XCTAssertNil(state.centralManager)
+    }
+  }
 }
