@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="./docs/assets/banner.webp" alt="@vioku/react-native-escpos — React Native ESC/POS & TSC Thermal Printer Library" width="100%" />
+
 # @vioku/react-native-escpos
 
 [![npm version](https://img.shields.io/npm/v/@vioku/react-native-escpos.svg)](https://www.npmjs.com/package/@vioku/react-native-escpos)
